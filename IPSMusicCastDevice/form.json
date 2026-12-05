@@ -39,7 +39,7 @@
             "type": "Select",
             "name": "NetworkInterface",
             "caption": "Network Interface",
-            "options": "?MUC_GetNetworkInterfaces"
+            "options": "MUC_GetNetworkInterfaces"
         },
         {
             "type": "ValidationTextBox",

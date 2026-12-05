@@ -1011,6 +1011,8 @@ class IPSMusicCastDevice extends IPSModule
 			// Use native IP Symcon function to get network info
 			$networkInfo = Sys_GetNetworkInfo();
 			
+			$this->LogMessage("GetNetworkInterfaces aufgerufen. NetworkInfo-Count: " . (is_array($networkInfo) ? count($networkInfo) : 0), KL_MESSAGE);
+			
 			if ($networkInfo && is_array($networkInfo)) {
 				$index = 0;
 				
@@ -1019,6 +1021,8 @@ class IPSMusicCastDevice extends IPSModule
 					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
 					$ip = isset($interface['IP']) ? $interface['IP'] : 'unknown';
 					$status = isset($interface['Status']) ? $interface['Status'] : 'unknown';
+					
+					$this->LogMessage("Interface $index: $ifName, IP: $ip, Status: $status", KL_MESSAGE);
 					
 					// Only show active interfaces
 					if ($status !== 'disconnected' && !empty($ip)) {
@@ -1033,6 +1037,8 @@ class IPSMusicCastDevice extends IPSModule
 							'caption' => $caption,
 							'value' => $index
 						];
+						
+						$this->LogMessage("Hinzugefügt: $caption", KL_MESSAGE);
 					}
 					
 					$index++;
