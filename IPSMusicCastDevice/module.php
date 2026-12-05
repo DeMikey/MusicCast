@@ -1000,120 +1000,51 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Get network interface options for form field
-	 * Returns array with IP addresses
+	 * Liefert das Konfigurationsformular mit den vorhandenen Netzwerk-Interfaces
+	 * (IP-Adressen) als Auswahlliste.
 	 */
-	public function GetNetworkOptions(): array
+	public function GetConfigurationForm()
 	{
-		$options = [];
+		$form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
+		$options = $this->GetNetworkInterfaceOptions();
 		
-		try {
-			$networkInfo = Sys_GetNetworkInfo();
-			
-			if ($networkInfo && is_array($networkInfo)) {
-				$index = 0;
-				foreach ($networkInfo as $interface) {
-					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
-					$ip = isset($interface['IP']) ? $interface['IP'] : '';
-					$status = isset($interface['Status']) ? $interface['Status'] : 'disconnected';
-					
-					// Only show active, configured interfaces
-					if ($status !== 'disconnected' && !empty($ip)) {
-						$caption = "$ifName ($ip)";
-						$options[] = [
-							'caption' => $caption,
-							'value' => $index
-						];
-					}
-					$index++;
-				}
+		foreach ($form['elements'] as &$element) {
+			if (($element['name'] ?? '') === 'NetworkInterface') {
+				$element['options'] = $options;
 			}
-		} catch (Exception $e) {
-			$this->LogWarning("GetNetworkOptions fehlgeschlagen: " . $e->getMessage());
 		}
+		unset($element);
 		
-		// Fallback: return at least some options
-		if (empty($options)) {
-			$options = [
-				['caption' => 'Interface 0', 'value' => 0],
-				['caption' => 'Interface 1', 'value' => 1],
-				['caption' => 'Interface 2', 'value' => 2],
-				['caption' => 'Interface 3', 'value' => 3]
-			];
-		}
-		
-		return $options;
+		return json_encode($form);
 	}
 
 	/**
-	 * Get available network interfaces using native IP Symcon function
-	 * Returns options for form field
+	 * Baut die Auswahlliste "IP-Adresse (Name)" aus Sys_GetNetworkInfo()
+	 * Der Wert entspricht dem Index in der Liste von Sys_GetNetworkInfo().
 	 */
-	public function GetNetworkInterfaces(): array
+	private function GetNetworkInterfaceOptions(): array
 	{
-		$interfaces = [];
+		$options = [];
+		$networkInfo = Sys_GetNetworkInfo();
 		
-		try {
-			// Use native IP Symcon function to get network info
-			$networkInfo = Sys_GetNetworkInfo();
-			
-			$this->LogMessage("GetNetworkInterfaces aufgerufen. NetworkInfo-Count: " . (is_array($networkInfo) ? count($networkInfo) : 0), KL_MESSAGE);
-			
-			if ($networkInfo && is_array($networkInfo)) {
-				$index = 0;
-				
-				foreach ($networkInfo as $interface) {
-					// Extract information from network interface
-					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
-					$ip = isset($interface['IP']) ? $interface['IP'] : 'unknown';
-					$status = isset($interface['Status']) ? $interface['Status'] : 'unknown';
-					
-					$this->LogMessage("Interface $index: $ifName, IP: $ip, Status: $status", KL_MESSAGE);
-					
-					// Only show active interfaces
-					if ($status !== 'disconnected' && !empty($ip)) {
-						$caption = "$ifName ($ip)";
-						
-						// Add additional info if available
-						if (isset($interface['Netmask'])) {
-							$caption .= " [" . $interface['Netmask'] . "]";
-						}
-						
-						$interfaces[] = [
-							'caption' => $caption,
-							'value' => $index
-						];
-						
-						$this->LogMessage("Hinzugefügt: $caption", KL_MESSAGE);
-					}
-					
-					$index++;
+		if (is_array($networkInfo)) {
+			foreach ($networkInfo as $index => $interface) {
+				$ip = $interface['IP'] ?? '';
+				if ($ip === '') {
+					continue;
 				}
-			}
-			
-			// Fallback: provide default options if no interfaces found
-			if (empty($interfaces)) {
-				$this->LogWarning("Keine aktiven Netzwerk-Interfaces gefunden, verwende Defaults");
-				$interfaces = [
-					['caption' => 'Interface 0 (Standard)', 'value' => 0],
-					['caption' => 'Interface 1', 'value' => 1],
-					['caption' => 'Interface 2', 'value' => 2],
-					['caption' => 'Interface 3', 'value' => 3]
+				$name = $interface['Description'] ?? ($interface['Name'] ?? ($interface['Interface'] ?? ('Interface ' . $index)));
+				$options[] = [
+					'caption' => "$ip ($name)",
+					'value' => (int)$index
 				];
 			}
-			
-		} catch (Exception $e) {
-			$this->LogWarning("GetNetworkInterfaces fehlgeschlagen: " . $e->getMessage());
-			
-			// Fallback
-			$interfaces = [
-				['caption' => 'Interface 0 (Standard)', 'value' => 0],
-				['caption' => 'Interface 1', 'value' => 1],
-				['caption' => 'Interface 2', 'value' => 2],
-				['caption' => 'Interface 3', 'value' => 3]
-			];
 		}
 		
-		return $interfaces;
+		if (empty($options)) {
+			$options[] = ['caption' => 'Interface 0', 'value' => 0];
+		}
+		
+		return $options;
 	}
 }
