@@ -1,0 +1,41 @@
+{
+    "elements": [
+        {
+            "type": "Configurator",
+            "name": "Devices",
+            "caption": "MusicCast Devices",
+            "rowCount": 10,
+            "delete": true,
+            "sort": {
+                "column": "name",
+                "direction": "ascending"
+            },
+            "columns": [
+                { "caption": "Name", "name": "name", "width": "auto" },
+                { "caption": "Modell", "name": "model", "width": "200px" },
+                { "caption": "IP-Adresse", "name": "host", "width": "150px" },
+                { "caption": "Device ID", "name": "deviceId", "width": "150px" }
+            ],
+            "values": []
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "label": "Jetzt scannen",
+            "onClick": "MUCFG_Discover($id);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Verbunden mit MusicCast Gateway"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Kein MusicCast Gateway verbunden"
+        }
+    ]
+}

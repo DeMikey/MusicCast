@@ -73,19 +73,19 @@
         {
             "type": "Button",
             "label": "Jetzt scannen",
-            "onClick": "MUCFG_DiscoverDevices($id);"
+            "onClick": "MUGW_DiscoverDevices($id);"
         }
     ],
     "status": [
         {
             "code": 102,
             "icon": "active",
-            "caption": "Geräte gefunden"
+            "caption": "Gateway aktiv"
         },
         {
             "code": 104,
             "icon": "inactive",
-            "caption": "Keine Geräte gefunden"
+            "caption": "Manuelle IP-Adresse fehlt"
         }
     ]
 }

@@ -1,13 +1,13 @@
 {
 	"id": "{C13D7F88-B8A6-4B75-B426-C0E5B1D8B9C2}",
-	"name": "MusicCastConfigurator",
+	"name": "MusicCastGateway",
 	"type": 2,
 	"vendor": "Yamaha",
 	"aliases": [
-		"MusicCast Configurator"
+		"MusicCast Gateway"
 	],
 	"parentRequirements": [],
-	"childRequirements": ["{332C2875-7503-4054-95BE-250081AF03DF}"],
-	"implemented": ["{A7CD6D2D-6B91-406B-8382-6541C8464257}"],
-	"prefix": "MUCFG"
+	"childRequirements": ["{23F47FCE-845E-409A-BDA7-81E031560A26}"],
+	"implemented": ["{D1A21138-9C67-4F56-97F9-A26B53ADCB53}"],
+	"prefix": "MUGW"
 }

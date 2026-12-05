@@ -1,0 +1,13 @@
+{
+	"id": "{EB6F805F-3C15-4AFB-8A21-81DA3C7F743E}",
+	"name": "MusicCastConfigurator",
+	"type": 4,
+	"vendor": "Yamaha",
+	"aliases": [
+		"MusicCast Configurator"
+	],
+	"parentRequirements": ["{D1A21138-9C67-4F56-97F9-A26B53ADCB53}"],
+	"childRequirements": [],
+	"implemented": ["{23F47FCE-845E-409A-BDA7-81E031560A26}"],
+	"prefix": "MUCFG"
+}

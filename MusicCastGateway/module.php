@@ -4,15 +4,23 @@
 require_once __DIR__ . '/../libs/autoload.php';
 
 /**
- * MusicCast Configurator Modul
+ * MusicCast Gateway Modul
  * 
- * Dient zur Erkennung und Verwaltung von Yamaha MusicCast Devices
- * - Automatische Netzwerk-Entdeckung
+ * Erkennt Yamaha MusicCast Devices im Netzwerk (SSDP auf UDP 1900, Prüfung per HTTP)
+ * und stellt die erfolgreich erkannten Geräte dem MusicCast Configurator zur Verfügung:
+ * - Push: nach jeder Discovery werden die Geräte an die Kinder gesendet
+ * - Pull: der Configurator kann die Liste per ForwardData abfragen
  * - Manuelle IP-Eingabe als Fallback
  * - Bereitstellung von MusicCast Commands
  */
-class MusicCastConfigurator extends IPSModule
+class MusicCastGateway extends IPSModule
 {
+	// Daten-GUIDs für die Kommunikation mit dem MusicCast Configurator
+	private const DATA_ID_TO_GATEWAY = '{D1A21138-9C67-4F56-97F9-A26B53ADCB53}';
+	private const DATA_ID_TO_CONFIGURATOR = '{23F47FCE-845E-409A-BDA7-81E031560A26}';
+	
+	private const DISCOVERY_INTERVAL_MS = 60000;
+	
 	// Konstanten für MusicCast API
 	private const MUSICCAST_API_TIMEOUT = 5;
 	private const DISCOVERY_TIMEOUT = 10;
@@ -42,8 +50,8 @@ class MusicCastConfigurator extends IPSModule
 		$this->RegisterPropertyString('ManualDeviceIP', '');
 		$this->RegisterPropertyBoolean('UseManualIP', false);
 		
-		// Timer für regelmäßige Device-Erkennung
-		$this->RegisterTimer('DiscoverDevices', 60000, 'MUCFG_DiscoverDevices($_IPS[\'TARGET\']);');
+		// Timer für regelmäßige Device-Erkennung (wird in ApplyChanges gestartet)
+		$this->RegisterTimer('DiscoverDevices', 0, 'MUGW_DiscoverDevices($_IPS[\'TARGET\']);');
 	}
 
 	public function Destroy()
@@ -62,20 +70,52 @@ class MusicCastConfigurator extends IPSModule
 		if ($useManualIP && empty($manualIP)) {
 			$this->LogError('Manuelle IP-Adresse ist erforderlich, wenn manueller Modus aktiviert ist');
 			$this->SetStatus(104);
+			$this->SetTimerInterval('DiscoverDevices', 0);
 			return;
 		}
 		
 		$this->SetStatus(102);
-		$this->SetTimerInterval('DiscoverDevices', 60000);
+		
+		// Erste Discovery kurz nach dem Start, danach im regulären Intervall
+		$this->SetTimerInterval('DiscoverDevices', 2000);
+	}
+
+	/**
+	 * Verarbeitet Anfragen des MusicCast Configurators
+	 * 
+	 * @param string $JSONString Anfrage mit 'Command' ('GetDevices' oder 'Discover')
+	 * @return string JSON mit den erkannten Geräten
+	 */
+	public function ForwardData($JSONString)
+	{
+		$data = json_decode($JSONString, true);
+		$command = $data['Command'] ?? '';
+		
+		if ($command === 'Discover') {
+			$this->RunDiscovery(false);
+		}
+		
+		return $this->GetDevicePayload();
 	}
 
 	/**
 	 * Erkennt verfügbare MusicCast Devices im Netzwerk
+	 * und sendet die gefundenen Geräte an den Configurator
 	 * 
 	 * @return void
 	 */
 	public function DiscoverDevices()
 	{
+		$this->RunDiscovery(true);
+	}
+
+	/**
+	 * @param bool $notifyChildren Gefundene Geräte an die Kinder senden (nicht bei synchroner Anfrage des Configurators)
+	 */
+	private function RunDiscovery(bool $notifyChildren)
+	{
+		$this->SetTimerInterval('DiscoverDevices', self::DISCOVERY_INTERVAL_MS);
+		
 		try {
 			$devices = [];
 			
@@ -96,19 +136,18 @@ class MusicCastConfigurator extends IPSModule
 			
 			if (empty($devices)) {
 				$this->LogWarning('Keine MusicCast Devices gefunden');
-				$this->SetStatus(104);
-				return;
+			} else {
+				$this->LogMessage(count($devices) . ' MusicCast Device(s) gefunden', KL_MESSAGE);
 			}
 			
-			$this->SetStatus(102);
-			$this->LogMessage(count($devices) . ' MusicCast Device(s) gefunden', KL_MESSAGE);
+			$this->SetBuffer('Devices', json_encode($devices));
 			
-			// Speichere Devices für UI
-			$this->UpdateConfiguratorValues($devices);
+			if ($notifyChildren) {
+				$this->SendDevicesToChildren();
+			}
 			
 		} catch (Exception $e) {
 			$this->LogError('Fehler bei der Geräte-Erkennung: ' . $e->getMessage());
-			$this->SetStatus(104);
 		}
 	}
 
@@ -273,42 +312,33 @@ class MusicCastConfigurator extends IPSModule
 	}
 
 	/**
-	 * Aktualisiert die Configurator-Werte für die UI
+	 * Sendet die erkannten Devices an den Configurator
 	 * 
-	 * @param array $devices Gefundene Devices
 	 * @return void
 	 */
-	private function UpdateConfiguratorValues(array $devices)
+	private function SendDevicesToChildren()
 	{
-		// Info: In IP Symcon werden Configurator-Werte normalerweise nicht über Code gespeichert.
-		// Die Discovery-Ergebnisse können über das UI angezeigt werden oder
-		// werden durch manuelle Instanz-Erstellung hinzugefügt.
-		
-		$this->LogMessage('Erkennte ' . count($devices) . ' Geräte', KL_MESSAGE);
-		
-		// Optional: Speichere Device-Liste für interne Verarbeitung
-		// (Nicht erforderlich für Configurator-Funktionalität)
+		$payload = json_decode($this->GetDevicePayload(), true);
+		$payload['DataID'] = self::DATA_ID_TO_CONFIGURATOR;
+		$payload['Command'] = 'Devices';
+		$this->SendDataToChildren(json_encode($payload));
 	}
 
 	/**
-	 * Findet eine bestehende Instanz anhand der Device-IP
+	 * Liefert die erkannten Devices samt den Verbindungs-Einstellungen für neue Device-Instanzen
 	 * 
-	 * @param string $ip IP-Adresse
-	 * @return int|null Instanz-ID oder null
+	 * @return string JSON
 	 */
-	private function FindInstanceByIP(string $ip): ?int
+	private function GetDevicePayload(): string
 	{
-		// Suche nach existierenden MusicCast Device Instanzen
-		$instances = IPS_GetInstanceListByModuleID('{332C2875-7503-4054-95BE-250081AF03DF}');
+		$devices = json_decode($this->GetBuffer('Devices'), true);
 		
-		foreach ($instances as $instanceId) {
-			$deviceIP = IPS_GetProperty($instanceId, "Host");
-			if ($deviceIP === $ip) {
-				return $instanceId;
-			}
-		}
-		
-		return null;
+		return json_encode([
+			'Devices' => is_array($devices) ? $devices : [],
+			'APIPort' => $this->ReadPropertyInteger('APIPort'),
+			'NotificationPort' => $this->ReadPropertyInteger('NotificationPort'),
+			'NetworkInterface' => $this->ReadPropertyInteger('NetworkInterface')
+		]);
 	}
 
 	/**
