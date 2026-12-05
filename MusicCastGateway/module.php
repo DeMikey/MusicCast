@@ -52,8 +52,6 @@ class MusicCastGateway extends IPSModule
 		$this->RegisterPropertyInteger('APIPort', 80);
 		$this->RegisterPropertyInteger('NotificationPort', 41100);
 		$this->RegisterPropertyInteger('NetworkInterface', self::DEFAULT_NETWORK_INTERFACE);
-		$this->RegisterPropertyString('ManualDeviceIP', '');
-		$this->RegisterPropertyBoolean('UseManualIP', false);
 		
 		// Legt bei Bedarf automatisch den UDP Socket für die Notifications an
 		$this->ConnectParent(self::UDP_SOCKET_MODULE_ID);
@@ -71,16 +69,6 @@ class MusicCastGateway extends IPSModule
 	public function ApplyChanges()
 	{
 		parent::ApplyChanges();
-		
-		$useManualIP = $this->ReadPropertyBoolean('UseManualIP');
-		$manualIP = $this->ReadPropertyString('ManualDeviceIP');
-		
-		if ($useManualIP && empty($manualIP)) {
-			$this->LogError('Manuelle IP-Adresse ist erforderlich, wenn manueller Modus aktiviert ist');
-			$this->SetStatus(104);
-			$this->SetTimerInterval('DiscoverDevices', 0);
-			return;
-		}
 		
 		$this->ConfigureNotificationSocket();
 		$this->SetStatus(102);
@@ -215,22 +203,7 @@ class MusicCastGateway extends IPSModule
 		$this->SetTimerInterval('DiscoverDevices', self::DISCOVERY_INTERVAL_MS);
 		
 		try {
-			$devices = [];
-			
-			// Versuche Auto-Discovery
-			$useManualIP = $this->ReadPropertyBoolean('UseManualIP');
-			if ($useManualIP) {
-				$manualIP = $this->ReadPropertyString('ManualDeviceIP');
-				if (!empty($manualIP)) {
-					$device = $this->GetDeviceInfo($manualIP, $this->ReadPropertyInteger('APIPort'));
-					if ($device !== null) {
-						$devices[] = $device;
-					}
-				}
-			} else {
-				// Netzwerk-basierte Discovery
-				$devices = $this->DiscoverDevicesInNetwork();
-			}
+			$devices = $this->DiscoverDevicesInNetwork();
 			
 			if (empty($devices)) {
 				$this->LogWarning('Keine MusicCast Devices gefunden');

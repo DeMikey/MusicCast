@@ -47,45 +47,14 @@
             "options": [
                 { "caption": "Interface 0", "value": 0 }
             ]
-        },
-        {
-            "type": "Label",
-            "caption": "Manuelles Fallback"
-        },
-        {
-            "type": "CheckBox",
-            "name": "UseManualIP",
-            "caption": "Manuelle IP-Adresse verwenden"
-        },
-        {
-            "type": "ValidationTextBox",
-            "name": "ManualDeviceIP",
-            "caption": "Device IP-Adresse",
-            "width": "250px",
-            "pattern": "^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$|^$"
-        },
-        {
-            "type": "Label",
-            "caption": "Device-Erkennung"
         }
     ],
-    "actions": [
-        {
-            "type": "Button",
-            "label": "Jetzt scannen",
-            "onClick": "MUGW_DiscoverDevices($id);"
-        }
-    ],
+    "actions": [],
     "status": [
         {
             "code": 102,
             "icon": "active",
             "caption": "Gateway aktiv"
-        },
-        {
-            "code": 104,
-            "icon": "inactive",
-            "caption": "Manuelle IP-Adresse fehlt"
         }
     ]
 }
