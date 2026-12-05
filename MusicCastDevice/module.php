@@ -76,8 +76,14 @@ class MusicCastDevice extends IPSModule
 			IPS_CreateVariableProfile($name, $type);
 		}
 		
-		foreach (IPS_GetVariableProfile($name)['Associations'] as $association) {
-			IPS_SetVariableProfileAssociation($name, $association['Value'], '', '', -1);
+		// Boolean profiles always keep their two associations (0/1), they can only be renamed
+		if ($type !== 0) {
+			$newValues = array_column($associations, 0);
+			foreach (IPS_GetVariableProfile($name)['Associations'] as $association) {
+				if (!in_array($association['Value'], $newValues)) {
+					IPS_SetVariableProfileAssociation($name, $association['Value'], '', '', -1);
+				}
+			}
 		}
 		
 		foreach ($associations as [$value, $label]) {
