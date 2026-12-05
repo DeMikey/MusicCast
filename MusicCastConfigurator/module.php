@@ -14,7 +14,6 @@ require_once __DIR__ . '/../libs/autoload.php';
 class MusicCastConfigurator extends IPSModule
 {
 	// Konstanten für MusicCast API
-	private const MUSICCAST_API_PORT = 5005;
 	private const MUSICCAST_API_TIMEOUT = 5;
 	private const DISCOVERY_TIMEOUT = 10;
 	private const DEFAULT_NETWORK_INTERFACE = 0;
@@ -85,7 +84,7 @@ class MusicCastConfigurator extends IPSModule
 			if ($useManualIP) {
 				$manualIP = $this->ReadPropertyString('ManualDeviceIP');
 				if (!empty($manualIP)) {
-					$device = $this->GetDeviceInfo($manualIP);
+					$device = $this->GetDeviceInfo($manualIP, $this->ReadPropertyInteger('APIPort'));
 					if ($device !== null) {
 						$devices[] = $device;
 					}
@@ -148,13 +147,12 @@ class MusicCastConfigurator extends IPSModule
 			}
 			$this->LogMessage("Socket an Port $discoveryPort gebunden", KL_MESSAGE);
 			
-			// Tritt Multicast-Gruppe bei (239.255.255.250:1900)
-			// IP_ADD_MEMBERSHIP = 5 (definiert in php_net.h)
-			$mreq = inet_pton('239.255.255.250') . pack('N', 0); // 0 = any interface
-			$setOptResult = @socket_set_option($socket, IPPROTO_IP, 5, $mreq); // 5 = IP_ADD_MEMBERSHIP
+			// Tritt Multicast-Gruppe bei (239.255.255.250)
+			$joinOption = defined('MCAST_JOIN_GROUP') ? MCAST_JOIN_GROUP : 42;
+			$setOptResult = @socket_set_option($socket, IPPROTO_IP, $joinOption, ['group' => '239.255.255.250', 'interface' => 0]);
 			if ($setOptResult === false) {
 				$lastError = socket_last_error($socket);
-				$this->LogWarning("Multicast-Join fehlgeschlagen (Fehler: $lastError) - Antworten können nicht empfangen werden");
+				$this->LogWarning("Multicast-Join fehlgeschlagen (Fehler: $lastError), nur direkte Antworten werden empfangen");
 			} else {
 				$this->LogMessage("Multicast-Gruppe beigetreten", KL_MESSAGE);
 			}
@@ -175,7 +173,7 @@ class MusicCastConfigurator extends IPSModule
 				$this->LogMessage("SSDP Request gesendet ($sendResult bytes)", KL_MESSAGE);
 			}
 			
-			// Sammle Antworten
+			// Sammle die IPs aller Teilnehmer, die auf dem Discovery-Port antworten
 			$foundIPs = [];
 			$startTime = time();
 			$receivedCount = 0;
@@ -187,7 +185,7 @@ class MusicCastConfigurator extends IPSModule
 				$from = '';
 				$port = 0;
 				
-				$result = @socket_recvfrom($socket, $buffer, 1024, 0, $from, $port);
+				$result = @socket_recvfrom($socket, $buffer, 2048, 0, $from, $port);
 				
 				if ($result === false) {
 					// Timeout erreicht oder Fehler
@@ -195,36 +193,23 @@ class MusicCastConfigurator extends IPSModule
 				}
 				
 				$receivedCount++;
-				$this->LogMessage("Antwort $receivedCount erhalten von $from:$port", KL_MESSAGE);
 				
-				// Extrahiere Location Header
-				if (preg_match('/LOCATION:\s*([^\r\n]+)/i', $buffer, $matches)) {
-					$location = trim($matches[1]);
-					$this->LogMessage("Location Header: $location", KL_MESSAGE);
-					
-					// Parse IP aus URL (z.B. http://192.168.1.100:5005/...)
-					if (preg_match('/http:\/\/([0-9.]+):/', $location, $ipMatch)) {
-						$ip = $ipMatch[1];
-						
-						if (!isset($foundIPs[$ip])) {
-							$foundIPs[$ip] = true;
-							$this->LogMessage("Neue Geräte-IP gefunden: $ip", KL_MESSAGE);
-						}
-					}
+				if ($from !== '' && !isset($foundIPs[$from])) {
+					$foundIPs[$from] = true;
+					$this->LogMessage("Antwort von neuer IP: $from", KL_MESSAGE);
 				}
 			}
 			
 			socket_close($socket);
-			$this->LogMessage("Socket geschlossen. Insgesamt $receivedCount Antworten erhalten.", KL_MESSAGE);
+			$this->LogMessage("Socket geschlossen. $receivedCount Antworten von " . count($foundIPs) . " IP(s).", KL_MESSAGE);
 			
-			// Hole Device-Informationen von gefundenen IPs
+			// Jede antwortende IP per HTTP prüfen, ob es ein MusicCast Device ist
 			$apiPort = $this->ReadPropertyInteger('APIPort');
-			$this->LogMessage("Found " . count($foundIPs) . " unique device(s)", KL_MESSAGE);
 			
 			foreach (array_keys($foundIPs) as $ip) {
-				// Versuche Device-Info via HTTP Port 80 zu holen
 				$device = $this->GetDeviceInfo($ip, $apiPort);
 				if ($device !== null) {
+					$this->LogMessage("MusicCast Device erkannt: {$device['name']} ({$device['model']}) bei $ip", KL_MESSAGE);
 					$devices[] = $device;
 				}
 			}
@@ -239,70 +224,52 @@ class MusicCastConfigurator extends IPSModule
 	}
 
 	/**
-	 * Ruft Device-Informationen von einer IP-Adresse ab
+	 * Prüft per HTTP, ob unter der IP ein MusicCast Device antwortet
 	 * 
 	 * @param string $ip IP-Adresse des Geräts
 	 * @param int $apiPort HTTP Control Port (Standard: 80)
-	 * @return array|null Device-Informationen oder null bei Fehler
+	 * @return array|null Device-Informationen oder null, wenn kein MusicCast Device
 	 */
 	private function GetDeviceInfo(string $ip, int $apiPort = 80): ?array
 	{
-		try {
-			// Versuche Port 5005 (MusicCast Extended Control) zuerst
-			$url = "http://$ip:5005/YamahaExtendedControl/v1/system/getSystemInformation";
-			
-			$ch = curl_init();
-			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_TIMEOUT, self::MUSICCAST_API_TIMEOUT);
-			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::MUSICCAST_API_TIMEOUT);
-			
-			$response = curl_exec($ch);
-			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-			$curlError = curl_error($ch);
-			curl_close($ch);
-			
-			// Fallback zu Port 80 wenn Port 5005 nicht verfügbar
-			if ($httpCode !== 200) {
-				$this->LogMessage("Port 5005 nicht erreichbar bei $ip, versuche Port $apiPort", KL_MESSAGE);
-				
-				// Versuche Standard HTTP Port
-				$url = "http://$ip:$apiPort/YamahaExtendedControl/v1/system/getSystemInformation";
-				
-				$ch = curl_init();
-				curl_setopt($ch, CURLOPT_URL, $url);
-				curl_setopt($ch, CURLOPT_TIMEOUT, self::MUSICCAST_API_TIMEOUT);
-				curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-				curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::MUSICCAST_API_TIMEOUT);
-				
-				$response = curl_exec($ch);
-				$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-				$curlError = curl_error($ch);
-				curl_close($ch);
-				
-				if ($httpCode !== 200) {
-					$this->LogWarning("Konnte Device-Info nicht abrufen von $ip (Port 5005 u. Port $apiPort): HTTP $httpCode, cURL: $curlError");
-					return null;
-				}
-			}
-			
-			$data = json_decode($response, true);
-			if ($data === null) {
-				$this->LogWarning("Ungültige JSON-Antwort von $ip");
-				return null;
-			}
-			
-			return [
-				'ip' => $ip,
-				'name' => $data['friendly_name'] ?? 'MusicCast Device',
-				'model' => $data['model_name'] ?? 'Unknown',
-				'uuid' => $data['device_id'] ?? '',
-				'api_version' => $data['api_version'] ?? '1.0'
-			];
-		} catch (Exception $e) {
-			$this->LogWarning("Exception beim Abrufen der Device-Info von $ip: " . $e->getMessage());
+		$info = $this->YxcRequest($ip, $apiPort, 'system/getDeviceInfo');
+		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
 			return null;
 		}
+		
+		$network = $this->YxcRequest($ip, $apiPort, 'network/getNetworkStatus');
+		
+		return [
+			'ip' => $ip,
+			'name' => $network['network_name'] ?? ($info['model_name'] ?? 'MusicCast Device'),
+			'model' => $info['model_name'] ?? 'Unknown',
+			'uuid' => $info['device_id'] ?? '',
+			'api_version' => $info['api_version'] ?? '1.0'
+		];
+	}
+
+	/**
+	 * Sendet einen GET-Request an die Yamaha Extended Control API
+	 * 
+	 * @return array|null Dekodierte JSON-Antwort oder null bei Fehler
+	 */
+	private function YxcRequest(string $ip, int $port, string $path): ?array
+	{
+		$ch = curl_init("http://$ip:$port/YamahaExtendedControl/v1/$path");
+		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+		curl_setopt($ch, CURLOPT_TIMEOUT, self::MUSICCAST_API_TIMEOUT);
+		
+		$response = curl_exec($ch);
+		$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		curl_close($ch);
+		
+		if ($response === false || $httpCode !== 200) {
+			return null;
+		}
+		
+		$data = json_decode($response, true);
+		return is_array($data) ? $data : null;
 	}
 
 	/**
@@ -360,7 +327,7 @@ class MusicCastConfigurator extends IPSModule
 			}
 			
 			$endpoint = self::COMMANDS[$command];
-			$url = "http://$ip:" . self::MUSICCAST_API_PORT . $endpoint;
+			$url = "http://$ip:" . $this->ReadPropertyInteger('APIPort') . $endpoint;
 			
 			// Baue Query String für GET Parameter
 			if (!empty($params)) {
