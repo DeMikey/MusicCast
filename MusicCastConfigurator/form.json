@@ -1,0 +1,54 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Netzwerk-Einstellungen"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "NetworkInterface",
+            "caption": "Netzwerk-Interface",
+            "minimum": 0,
+            "width": "150px"
+        },
+        {
+            "type": "Label",
+            "caption": "Manuelles Fallback"
+        },
+        {
+            "type": "CheckBox",
+            "name": "UseManualIP",
+            "caption": "Manuelle IP-Adresse verwenden"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "ManualDeviceIP",
+            "caption": "Device IP-Adresse",
+            "width": "250px",
+            "pattern": "^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$|^$"
+        },
+        {
+            "type": "Label",
+            "caption": "Device-Erkennung"
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "label": "Jetzt scannen",
+            "onClick": "MUCFG_DiscoverDevices($id);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Geräte gefunden"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Keine Geräte gefunden"
+        }
+    ]
+}

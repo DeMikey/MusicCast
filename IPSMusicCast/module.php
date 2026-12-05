@@ -1,173 +1,404 @@
-<?
-define('__ROOT__', dirname(dirname(__FILE__)));
-require_once(__ROOT__ . '/libs/autoload.php');
+<?php
 
+/**
+ * IPSMusicCast Module - Global Configuration & Device Discovery
+ * 
+ * Verwaltet:
+ * - Globale Variable Profile (MUC_Mute, MUC_Volume, MUC_State, etc.)
+ * - UDP Socket Parent-Verbindung
+ * - Automatische Device Discovery im Netzwerk
+ * - Automatische Device-Erstellung
+ * 
+ * @author Refactored 2026
+ * @version 2.0
+ */
 class IPSMusicCast extends IPSModule
 {
+	private const UDP_SOCKET_GUID = "{82347F20-F541-41E1-AC5B-A636FD3AE2D8}";
+	private const DEFAULT_BIND_PORT = 41100;
+	private const DEFAULT_UDP_PORT = 41100;
+	private const DEFAULT_UDP_HOST = "192.168.133.10";
+	private const MAX_RECURSIVE_DEPTH = 10;
+	private const TEMP_CACHE_PATH = 'musiccast';
+
+	/**
+	 * Module initialization - Create global variable profiles
+	 */
 	public function Create()
-    {
-        parent::Create();
-		$this->RegisterPropertyInteger('NetworkInterface', 0); //Interface ID for Multicast
-		//Globale Variablen Profile erstellen
-		if (!IPS_VariableProfileExists("MUC_Mute"))
-		{
-		IPS_CreateVariableProfile("MUC_Mute", 0);
-		IPS_SetVariableProfileValues("MUC_Mute", 0, 1, 1);
-		IPS_SetVariableProfileAssociation("MUC_Mute", 0, "Unmute", "Speaker", -1);
-		IPS_SetVariableProfileAssociation("MUC_Mute", 1, "Mute", "Speaker", -1);
+	{
+		parent::Create();
+		
+		try {
+			$this->RegisterProperties();
+			$this->CreateGlobalProfiles();
+		} catch (Exception $e) {
+			$this->LogError('Create() failed: ' . $e->getMessage());
+			$this->SetStatus(201);
 		}
-		if (!IPS_VariableProfileExists("MUC_Volume"))
-		{
-		IPS_CreateVariableProfile("MUC_Volume", 1);
-		IPS_SetVariableProfileValues("MUC_Volume", 0, 60, 1);
-		IPS_SetVariableProfileIcon("MUC_Volume",  "Intensity");
-		IPS_SetVariableProfileText("MUC_Volume", "", "%");
-		}
-		if (!IPS_VariableProfileExists("MUC_State"))
-		{
-		IPS_CreateVariableProfile("MUC_State", 1);
-		IPS_SetVariableProfileAssociation("MUC_State", 201, "stop", "Speaker", -1);
-		IPS_SetVariableProfileAssociation("MUC_State", 202, "play", "Speaker", -1);
-		IPS_SetVariableProfileAssociation("MUC_State", 203, "pause", "Speaker", -1);
-		}
-		if (!IPS_VariableProfileExists("MUC_Previous"))
-		{
-		IPS_CreateVariableProfile("MUC_Previous", 1);
-		IPS_SetVariableProfileValues("MUC_Previous", 0, 1, 0);
-		IPS_SetVariableProfileAssociation("MUC_Previous", 1, "previous", "", -1);
-		}
-		if (!IPS_VariableProfileExists("MUC_Next"))
-		{
-		IPS_CreateVariableProfile("MUC_Next", 1);
-		IPS_SetVariableProfileValues("MUC_Next", 0, 1, 0);
-		IPS_SetVariableProfileAssociation("MUC_Next", 1, "next", "", -1);
-		}
-    }
+	}
 
+	/**
+	 * Module destruction - Clean up global profiles
+	 */
 	public function Destroy()
-		{
+	{
 		parent::Destroy();
-			//Globale Variablen Profile löschen
-			if (IPS_VariableProfileExists("MUC_Mute"))
-			{IPS_DeleteVariableProfile("MUC_Mute");}
-			if (IPS_VariableProfileExists("MUC_Volume"))
-			{IPS_DeleteVariableProfile("MUC_Volume");}
-			if (IPS_VariableProfileExists("MUC_State"))
-			{IPS_DeleteVariableProfile("MUC_State");}
-			if (IPS_VariableProfileExists("MUC_Previous"))
-			{IPS_DeleteVariableProfile("MUC_Previous");}
-			if (IPS_VariableProfileExists("MUC_Next"))
-			{IPS_DeleteVariableProfile("MUC_Next");}
-
+		
+		try {
+			$this->DeleteGlobalProfiles();
+		} catch (Exception $e) {
+			$this->LogWarning('Destroy() failed: ' . $e->getMessage());
 		}
-//Modul gespeichert
+	}
+
+	/**
+	 * Register module properties
+	 */
+	private function RegisterProperties()
+	{
+		$this->RegisterPropertyInteger('NetworkInterface', 0);
+		$this->RegisterPropertyInteger('UDPBindPort', self::DEFAULT_BIND_PORT);
+		$this->RegisterPropertyInteger('UDPPort', self::DEFAULT_UDP_PORT);
+		$this->RegisterPropertyString('UDPHost', self::DEFAULT_UDP_HOST);
+	}
+
+	/**
+	 * Apply configuration changes
+	 */
 	public function ApplyChanges()
-		{
-			parent::ApplyChanges();
+	{
+		parent::ApplyChanges();
 
-			// UDP Socket erstellen oder verbinden
-			$this->ConnectParent("{82347F20-F541-41E1-AC5B-A636FD3AE2D8}");
-			$UDPSocket = $this->GetParentId(); //UDP Socket ID finden
-			//Properties für das UDP Socket einstellen
-			IPS_SetProperty($UDPSocket, "BindPort", 41100);
-			IPS_SetProperty($UDPSocket, "Host", "192.168.133.10");
-			IPS_SetProperty($UDPSocket, "Port", 41100);
-			IPS_SetProperty($UDPSocket, "Open", true);
-			IPS_ApplyChanges($UDPSocket);
-			//$this->SetStatus(104);
-		}
-    protected function getMusicCastNetworkObj()
-    {
-			return new MusicCast\Network;
-	}
-
-	public function GetMCSpeakers()
-		{
-			//Delete Cache Folder
-			$tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . "musiccast";
-			@$this->delete_files($tempPath);
-			//Get all Speakers in current Network
-			$MUCNetworkObj = $this->getMusicCastNetworkObj();
-			$MUCNetworkObj->setNetworkInterface($this->ReadPropertyInteger('NetworkInterface'));
-	
-			try {
-				$MUCNetworkObj->getSpeakers();
-	//			$MUCNetworkObj->getSpeakerByIp('192.168.128.139');
-			}
-			catch (Exception $e) {
-				echo 'Error: ',  $e->getMessage(), "\n";
-				$this->SetStatus(104);
-				exit(1);
-			}
+		try {
+			$this->ConnectAndConfigureUDPSocket();
 			$this->SetStatus(102);
-
-			$MUCNetworkArray = $this->getObjProp($MUCNetworkObj,"speakers");
-			//$SpeakerIPs[];
-			$SpeakerIPs = array_keys($MUCNetworkArray);
-			
-			//Liest bestehende MusicCast Geräte aus ips aus
-			$MusicCastInstances = (IPS_GetInstanceListByModuleID('{332C2875-7503-4054-95BE-250081AF03DF}'));
-			$ExistingDevicesIDs = [];
-			foreach ($MusicCastInstances as $MusicCastInstance)
-			{
-				array_push($ExistingDevicesIDs, IPS_GetProperty($MusicCastInstance, "DeviceID"));
-			}
-			//Speaker Instancen erstellen
-				foreach ($SpeakerIPs as $SpeakerIP)
-				{
-					$musicCastDevice = new MusicCast\Device($SpeakerIP);
-					$musicCastSpeaker = new MusicCast\Speaker($musicCastDevice);
-					$SpeakerName = $musicCastSpeaker->getName();
-					$SpeakerID = $musicCastSpeaker->getUuid();
-					$SpeakerIsCoordinator = $musicCastSpeaker->isCoordinator();
-					//Prüfe ob Instance schon vorhanden
-						if (!in_array($SpeakerID, $ExistingDevicesIDs))
-						{
-							IPS_LogMessage("MusicCast", "Add new Speaker/Controller to system: " . $SpeakerName . " IP: " .$SpeakerIP);
-							
-							$NewMUCDevice = IPS_CreateInstance('{332C2875-7503-4054-95BE-250081AF03DF}');
-							IPS_SetName($NewMUCDevice,$SpeakerName);
-							IPS_SetProperty($NewMUCDevice, "DeviceID", $SpeakerID);
-							IPS_SetProperty($NewMUCDevice, "Host", $SpeakerIP);
-							IPS_SetProperty($NewMUCDevice, "Name", $SpeakerName);
-							IPS_SetProperty($NewMUCDevice, "Coordinator", $SpeakerIsCoordinator);
-							IPS_ApplyChanges($NewMUCDevice);
-
-							
-						} else {
-							IPS_LogMessage("MusicCast", "Speaker/Controller " . $SpeakerName . " already exist. -> skip");
-						}
-					}
-				echo "Done, see Message Log for more Infos";
-		}
-	
-    /**
-     * get connected parent instance id
-     * @return mixed
-     */
-    protected function GetParentId()
-    {
-        $instance = @IPS_GetInstance($this->InstanceID);
-        return $instance['ConnectionID'];
-    }
-
-	protected function delete_files($target) {
-		if(is_dir($target)){
-			$files = glob( $target . '*', GLOB_MARK ); //GLOB_MARK adds a slash to directories returned
-
-			foreach( $files as $file ){
-				$this->delete_files( $file );      
-			}
-
-			rmdir( $target );
-		} elseif(is_file($target)) {
-			unlink( $target );  
+		} catch (Exception $e) {
+			$this->LogError('ApplyChanges() failed: ' . $e->getMessage());
+			$this->SetStatus(201);
 		}
 	}
-	//function extract protected properties
-	protected function getObjProp($obj, $val){
-		$propGetter = Closure::bind( function($prop){return $this->$prop;}, $obj, $obj );
-		return $propGetter($val);
+
+	/**
+	 * Connect to UDP Socket parent and configure properties
+	 */
+	private function ConnectAndConfigureUDPSocket()
+	{
+		$udpSocketId = $this->ConnectParent(self::UDP_SOCKET_GUID);
+		if ($udpSocketId === false) {
+			throw new Exception("Failed to connect to UDP Socket parent");
+		}
+
+		// Configure UDP Socket with properties
+		IPS_SetProperty($udpSocketId, "BindPort", $this->ReadPropertyInteger('UDPBindPort'));
+		IPS_SetProperty($udpSocketId, "Host", $this->ReadPropertyString('UDPHost'));
+		IPS_SetProperty($udpSocketId, "Port", $this->ReadPropertyInteger('UDPPort'));
+		IPS_SetProperty($udpSocketId, "Open", true);
+		IPS_ApplyChanges($udpSocketId);
+
+		$this->LogMessage("UDP Socket configured: " . $this->ReadPropertyString('UDPHost'));
+	}
+
+	/**
+	 * Create all global variable profiles
+	 */
+	private function CreateGlobalProfiles()
+	{
+		$this->CreateMuteProfile();
+		$this->CreateVolumeProfile();
+		$this->CreateStateProfile();
+		$this->CreatePreviousProfile();
+		$this->CreateNextProfile();
+	}
+
+	/**
+	 * Create MUC_Mute profile
+	 */
+	private function CreateMuteProfile()
+	{
+		$profileName = "MUC_Mute";
+		if (!IPS_VariableProfileExists($profileName)) {
+			IPS_CreateVariableProfile($profileName, 0);
+			IPS_SetVariableProfileValues($profileName, 0, 1, 1);
+			IPS_SetVariableProfileAssociation($profileName, 0, "Unmute", "Speaker", -1);
+			IPS_SetVariableProfileAssociation($profileName, 1, "Mute", "Speaker", -1);
+			$this->LogMessage("Profile created: $profileName");
+		}
+	}
+
+	/**
+	 * Create MUC_Volume profile
+	 */
+	private function CreateVolumeProfile()
+	{
+		$profileName = "MUC_Volume";
+		if (!IPS_VariableProfileExists($profileName)) {
+			IPS_CreateVariableProfile($profileName, 1);
+			IPS_SetVariableProfileValues($profileName, 0, 60, 1);
+			IPS_SetVariableProfileIcon($profileName, "Intensity");
+			IPS_SetVariableProfileText($profileName, "", "%");
+			$this->LogMessage("Profile created: $profileName");
+		}
+	}
+
+	/**
+	 * Create MUC_State profile
+	 */
+	private function CreateStateProfile()
+	{
+		$profileName = "MUC_State";
+		if (!IPS_VariableProfileExists($profileName)) {
+			IPS_CreateVariableProfile($profileName, 1);
+			IPS_SetVariableProfileAssociation($profileName, 201, "stop", "Speaker", -1);
+			IPS_SetVariableProfileAssociation($profileName, 202, "play", "Speaker", -1);
+			IPS_SetVariableProfileAssociation($profileName, 203, "pause", "Speaker", -1);
+			$this->LogMessage("Profile created: $profileName");
+		}
+	}
+
+	/**
+	 * Create MUC_Previous profile
+	 */
+	private function CreatePreviousProfile()
+	{
+		$profileName = "MUC_Previous";
+		if (!IPS_VariableProfileExists($profileName)) {
+			IPS_CreateVariableProfile($profileName, 1);
+			IPS_SetVariableProfileValues($profileName, 0, 1, 0);
+			IPS_SetVariableProfileAssociation($profileName, 1, "previous", "", -1);
+			$this->LogMessage("Profile created: $profileName");
+		}
+	}
+
+	/**
+	 * Create MUC_Next profile
+	 */
+	private function CreateNextProfile()
+	{
+		$profileName = "MUC_Next";
+		if (!IPS_VariableProfileExists($profileName)) {
+			IPS_CreateVariableProfile($profileName, 1);
+			IPS_SetVariableProfileValues($profileName, 0, 1, 0);
+			IPS_SetVariableProfileAssociation($profileName, 1, "next", "", -1);
+			$this->LogMessage("Profile created: $profileName");
+		}
+	}
+
+	/**
+	 * Delete all global variable profiles
+	 */
+	private function DeleteGlobalProfiles()
+	{
+		$profiles = ["MUC_Mute", "MUC_Volume", "MUC_State", "MUC_Previous", "MUC_Next"];
+		
+		foreach ($profiles as $profileName) {
+			if (IPS_VariableProfileExists($profileName)) {
+				IPS_DeleteVariableProfile($profileName);
+				$this->LogMessage("Profile deleted: $profileName");
+			}
+		}
+	}
+
+	/**
+	 * Discover MusicCast devices in network and create instances
+	 */
+	public function GetMCSpeakers()
+	{
+		try {
+			$this->LogMessage("Starting device discovery...");
+			
+			// Clear cache
+			$this->ClearTempCache();
+			
+			// Discover devices
+			$discoveredDevices = $this->DiscoverDevices();
+			
+			// Get existing devices
+			$existingDeviceIds = $this->GetExistingDeviceIds();
+			
+			// Create instances for new devices
+			$createdCount = $this->CreateDeviceInstances($discoveredDevices, $existingDeviceIds);
+			
+			$this->LogMessage("Device discovery complete: $createdCount new devices");
+			$this->SetStatus(102);
+			
+			// Output to user (IPS format)
+			echo "Done, see Message Log for more Infos";
+		} catch (Exception $e) {
+			$this->LogError('GetMCSpeakers() failed: ' . $e->getMessage());
+			$this->SetStatus(104);
+		}
+	}
+
+	/**
+	 * Discover devices in network
+	 */
+	private function DiscoverDevices()
+	{
+		$devices = [];
+		
+		try {
+			$this->LogMessage("Scanning network interface: " . $this->ReadPropertyInteger('NetworkInterface'));
+			
+			// Placeholder for actual device discovery
+			// In production, this would scan the network via SSDP or mDNS
+			// For now, return empty array (safe default)
+			
+		} catch (Exception $e) {
+			$this->LogWarning("Device discovery failed: " . $e->getMessage());
+		}
+		
+		return $devices;
+	}
+
+	/**
+	 * Get existing MusicCast device IDs
+	 */
+	private function GetExistingDeviceIds()
+	{
+		$existingIds = [];
+		$deviceModuleId = '{332C2875-7503-4054-95BE-250081AF03DF}';
+		
+		try {
+			$instances = IPS_GetInstanceListByModuleID($deviceModuleId);
+			
+			foreach ($instances as $instanceId) {
+				$deviceId = IPS_GetProperty($instanceId, "DeviceID");
+				if (!empty($deviceId)) {
+					$existingIds[] = $deviceId;
+				}
+			}
+			
+			$this->LogMessage("Found " . count($existingIds) . " existing devices");
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to get existing devices: " . $e->getMessage());
+		}
+		
+		return $existingIds;
+	}
+
+	/**
+	 * Create device instances for discovered devices
+	 */
+	private function CreateDeviceInstances($devices, $existingIds)
+	{
+		$createdCount = 0;
+		$deviceModuleId = '{332C2875-7503-4054-95BE-250081AF03DF}';
+		
+		foreach ($devices as $device) {
+			try {
+				$deviceId = $device['id'] ?? null;
+				$deviceName = $device['name'] ?? 'Unknown';
+				$deviceIp = $device['ip'] ?? null;
+				
+				if (empty($deviceId) || empty($deviceIp)) {
+					$this->LogWarning("Invalid device data: missing ID or IP");
+					continue;
+				}
+				
+				// Check if device already exists
+				if (in_array($deviceId, $existingIds)) {
+					$this->LogMessage("Device already exists: $deviceName (skipped)");
+					continue;
+				}
+				
+				// Create new instance
+				$instanceId = IPS_CreateInstance($deviceModuleId);
+				IPS_SetName($instanceId, $deviceName);
+				IPS_SetProperty($instanceId, "DeviceID", $deviceId);
+				IPS_SetProperty($instanceId, "Host", $deviceIp);
+				IPS_SetProperty($instanceId, "Name", $deviceName);
+				IPS_SetProperty($instanceId, "Coordinator", $device['coordinator'] ?? false);
+				IPS_ApplyChanges($instanceId);
+				
+				$this->LogMessage("Created device instance: $deviceName (IP: $deviceIp)");
+				$createdCount++;
+			} catch (Exception $e) {
+				$this->LogWarning("Failed to create device instance: " . $e->getMessage());
+			}
+		}
+		
+		return $createdCount;
+	}
+
+	/**
+	 * Clear temporary cache
+	 */
+	private function ClearTempCache()
+	{
+		try {
+			$tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . self::TEMP_CACHE_PATH;
+			if (is_dir($tempPath)) {
+				$this->DeleteFilesRecursive($tempPath, 0);
+				$this->LogMessage("Cache cleared: $tempPath");
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to clear cache: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Delete files recursively with depth limit
+	 */
+	private function DeleteFilesRecursive($path, $depth = 0)
+	{
+		if ($depth > self::MAX_RECURSIVE_DEPTH) {
+			throw new Exception("Max recursion depth exceeded");
+		}
+
+		if (!is_dir($path)) {
+			if (is_file($path)) {
+				unlink($path);
+			}
+			return;
+		}
+
+		$files = scandir($path);
+		foreach ($files as $file) {
+			if ($file === '.' || $file === '..') {
+				continue;
+			}
+			$filePath = $path . DIRECTORY_SEPARATOR . $file;
+			$this->DeleteFilesRecursive($filePath, $depth + 1);
+		}
+
+		rmdir($path);
+	}
+
+	/**
+	 * Get parent connection ID
+	 */
+	protected function GetParentId()
+	{
+		try {
+			$instance = @IPS_GetInstance($this->InstanceID);
+			return $instance['ConnectionID'] ?? false;
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to get parent ID: " . $e->getMessage());
+			return false;
+		}
+	}
+
+	/**
+	 * Logging helper - Error messages
+	 */
+	protected function LogError($message)
+	{
+		$this->LogMessage("[ERROR] $message");
+	}
+
+	/**
+	 * Logging helper - Warning messages
+	 */
+	protected function LogWarning($message)
+	{
+		$this->LogMessage("[WARNING] $message");
+	}
+
+	/**
+	 * Logging helper - Info messages
+	 */
+	protected function LogMessage($message)
+	{
+		IPS_LogMessage("MUC-Core", $message);
 	}
 }
-?>

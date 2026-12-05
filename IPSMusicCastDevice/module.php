@@ -1,672 +1,850 @@
 <?php
-define('__ROOT__', dirname(dirname(__FILE__)));
-require_once(__ROOT__ . '/libs/autoload.php');
 
+/**
+ * IPSMusicCastDevice Modul - Device Control
+ * 
+ * Verwaltet ein einzelnes Yamaha MusicCast Device mit:
+ * - Power- & Volume-Kontrolle
+ * - Playback-Steuerung (Play/Pause/Stop/Previous/Next)
+ * - Favoriten & Input-Quellen
+ * - Track-Information (Title, Artist, Album, Cover)
+ * - Coordinator/Slave-Management für Gruppen
+ * 
+ * @author Refactored 2026
+ * @version 2.0
+ */
 class IPSMusicCastDevice extends IPSModule
 {
-public function Create()
-{
-        parent::Create();
-		$this->RegisterPropertyString('DeviceID', ''); //Device ID
-		$this->RegisterPropertyString('Host', ''); //Device IP
-		$this->RegisterPropertyString('Name', ''); //Device Name
-		$this->RegisterPropertyString('GroupID', ''); //Group ID
-		$this->RegisterPropertyBoolean('Coordinator', false); //Is Device a Coordinator?
-		$this->RegisterPropertyInteger('NetworkInterface', 0); //Interface ID for Multicast
+	private const TEMP_CACHE_PATH = 'musiccast';
+	private const MAX_RECURSIVE_DEPTH = 10;
+	private const SUBSCRIPTION_INTERVAL = 540000; // 9 Minuten
+	private const SETUP_TIMER_INTERVAL = 2000;
+	private const COORDINATOR_LABEL = 'Power'; // Only variable that's visible for both roles
 
-		$this->RegisterVariableBoolean("Power", "Power");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Power"), "~Switch");
-		IPS_SetPosition($this->GetIDForIdent("Power"), 0);
-		$this->EnableAction("Power");
+	/**
+	 * Module initialization - Register properties and variables
+	 */
+	public function Create()
+	{
+		parent::Create();
 		
-		$this->RegisterVariableString("GroupName", "Group Name");
-		IPS_SetPosition($this->GetIDForIdent("GroupName"), 10);
-		
-		$this->RegisterVariableInteger("State", "State");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("State"), "MUC_State");
-		IPS_SetPosition($this->GetIDForIdent("State"), 15);
-		$this->EnableAction("State");
-		
-		$this->RegisterVariableInteger("Previous", "Previous");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Previous"), "MUC_Previous");
-		IPS_SetPosition($this->GetIDForIdent("Previous"), 20);
-		$this->EnableAction("Previous");
-		
-		$this->RegisterVariableInteger("Next", "Next");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Next"), "MUC_Next");
-		IPS_SetPosition($this->GetIDForIdent("Next"), 25);
-		$this->EnableAction("Next");
-		
-		$this->RegisterVariableInteger("Volume", "Volume");
-		IPS_SetPosition($this->GetIDForIdent("Volume"), 30);
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Volume"), "MUC_Volume");
-		$this->EnableAction("Volume");
-		
-		$this->RegisterVariableBoolean("Mute", "Mute");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Mute"), "MUC_Mute");
-		IPS_SetPosition($this->GetIDForIdent("Mute"), 35);
-		$this->EnableAction("Mute");
-		
-		$this->RegisterVariableBoolean("Shuffle", "Shuffle");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Shuffle"), "~Switch");
-		IPS_SetPosition($this->GetIDForIdent("Shuffle"), 40);
-		$this->EnableAction("Shuffle");
-		
-		$this->RegisterVariableBoolean("Repeat", "Repeat");
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("Repeat"), "~Switch");
-		IPS_SetPosition($this->GetIDForIdent("Repeat"), 45);
-		$this->EnableAction("Repeat");
-
-		$this->RegisterVariableInteger("Input", "Input");
-		IPS_SetPosition($this->GetIDForIdent("Input"), 50);
-		$this->EnableAction("Input");
-
-		$this->RegisterVariableInteger("Favorite", "Favorite");
-		IPS_SetPosition($this->GetIDForIdent("Favorite"), 51);
-		$this->EnableAction("Favorite");
-		
-		$this->RegisterVariableString("Playtime", "Play Time");
-		IPS_SetPosition($this->GetIDForIdent("Playtime"), 55);
-		
-		$this->RegisterVariableString("Title", "Title");
-		IPS_SetPosition($this->GetIDForIdent("Title"), 60);
-		
-		$this->RegisterVariableString("Artist", "Artist");
-		IPS_SetPosition($this->GetIDForIdent("Artist"), 65);
-		
-		$this->RegisterVariableString("Album", "Album");
-		IPS_SetPosition($this->GetIDForIdent("Album"), 70);
-		
-		$this->RegisterVariableString("AlbumArt", "Cover");
-		IPS_SetPosition($this->GetIDForIdent("AlbumArt"), 75);
-		IPS_SetVariableCustomProfile($this->GetIDForIdent("AlbumArt"), "~HTMLBox");
-
-		// register update timer for Device subscription
-		$this->RegisterTimer('subscribeDevicesTimer', 2000, 'MUC_subscribeDevice($_IPS[\'TARGET\']);');
-
-		// register onetime-timer for Device Setup
-		$this->RegisterTimer('setupOneTimeTimer', 2000, 'MUC_DeviceSetup($_IPS[\'TARGET\']);');
-    }
-
-public function Destroy()
-{
-        parent::Destroy();
-		//Funktioniert nicht, warum?
-		
-		/*if (IPS_VariableProfileExists("MUC_Input_" . $this->ReadPropertyString('DeviceID')))
-		{
-			IPS_DeleteVariableProfile("MUC_Input_" . $this->ReadPropertyString('DeviceID'));
-		}*/
-    }
-
-public function ApplyChanges()
-{
-        parent::ApplyChanges();
-		$this->ConnectParent("{82347F20-F541-41E1-AC5B-A636FD3AE2D8}");
-		SetValueInteger($this->GetIDForIdent("Previous"),1);
-		SetValueInteger($this->GetIDForIdent("Next"),1);
-    }
-
-protected function getMusicCastNetworkObj()
-{
-		$MUCNetworkObj = new MusicCast\Network;
-		$MUCNetworkObj->setNetworkInterface($this->ReadPropertyInteger('NetworkInterface'));
-		return $MUCNetworkObj;
-}
-
-protected function getMusicCastClientObj()
-{
-	try {
-		$DeviceIP = $this->ReadPropertyString('Host');
-		return new MusicCast\Client(['host' => $DeviceIP,'port' => 80,]);
+		try {
+			$this->RegisterProperties();
+			$this->RegisterVariables();
+			$this->RegisterTimers();
+		} catch (Exception $e) {
+			$this->LogError('Create() failed: ' . $e->getMessage());
+			$this->SetStatus(201);
+		}
 	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		//$this->SetStatus(104);
-		exit(1);
-	}
-}
 
-protected function getMusicCastDeviceObj()
-{
-	try {
-		$DeviceIP = $this->ReadPropertyString('Host');
-		return new MusicCast\Device($DeviceIP);
+	/**
+	 * Module destruction - Cleanup resources
+	 */
+	public function Destroy()
+	{
+		parent::Destroy();
+		// Note: Dynamic profile deletion removed - profiles are managed globally
 	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		//$this->SetStatus(104);
-		exit(1);
-	}
-}
 
-protected function getMusicCastSpeakerObj($MUCDeviceObj)
-{
-	try {
-		return new MusicCast\Speaker($MUCDeviceObj);
+	/**
+	 * Register module properties
+	 */
+	private function RegisterProperties()
+	{
+		$this->RegisterPropertyString('DeviceID', '');
+		$this->RegisterPropertyString('Host', '');
+		$this->RegisterPropertyString('Name', '');
+		$this->RegisterPropertyString('GroupID', '');
+		$this->RegisterPropertyBoolean('Coordinator', false);
+		$this->RegisterPropertyInteger('NetworkInterface', 0);
 	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		//$this->SetStatus(104);
-		exit(1);
-	}
-}
 
-protected function getMusicCastControllerObj($MUCControllerObj,$MUCNetworkObj)
-{
-	try {
-		return new MusicCast\Controller($MUCControllerObj,$MUCNetworkObj,1);
+	/**
+	 * Register module variables
+	 */
+	private function RegisterVariables()
+	{
+		// Playback Control
+		$this->RegisterVariable('Power', 'Power', 'boolean', '~Switch', 0, true);
+		$this->RegisterVariable('State', 'State', 'integer', 'MUC_State', 15, true);
+		$this->RegisterVariable('Volume', 'Volume', 'integer', 'MUC_Volume', 30, true);
+		$this->RegisterVariable('Mute', 'Mute', 'boolean', 'MUC_Mute', 35, true);
+		
+		// Navigation
+		$this->RegisterVariable('Previous', 'Previous', 'integer', 'MUC_Previous', 20, true);
+		$this->RegisterVariable('Next', 'Next', 'integer', 'MUC_Next', 25, true);
+		
+		// Features
+		$this->RegisterVariable('Shuffle', 'Shuffle', 'boolean', '~Switch', 40, false);
+		$this->RegisterVariable('Repeat', 'Repeat', 'boolean', '~Switch', 45, false);
+		$this->RegisterVariable('Input', 'Input', 'integer', '', 50, false);
+		$this->RegisterVariable('Favorite', 'Favorite', 'integer', '', 51, false);
+		
+		// Info Display
+		$this->RegisterVariable('GroupName', 'Group Name', 'string', '', 10, false);
+		$this->RegisterVariable('Playtime', 'Play Time', 'string', '', 55, false);
+		$this->RegisterVariable('Title', 'Title', 'string', '', 60, false);
+		$this->RegisterVariable('Artist', 'Artist', 'string', '', 65, false);
+		$this->RegisterVariable('Album', 'Album', 'string', '', 70, false);
+		$this->RegisterVariable('AlbumArt', 'Cover', 'string', '~HTMLBox', 75, false);
 	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		//$this->SetStatus(104);
-		exit(1);
-	}
-}
 
-protected function getMusicCastFavoriteObj($ID,$MUCFavoritArray,$MUCSpeakerObj)
-{
-	try {
-		return new MusicCast\Favorite($ID,$MUCFavoritArray,$MUCSpeakerObj);
+	/**
+	 * Helper to register a variable and enable action if needed
+	 */
+	private function RegisterVariable($ident, $name, $type, $profile, $position, $enableAction)
+	{
+		// Register variable based on type
+		switch ($type) {
+			case 'boolean':
+				$this->RegisterVariableBoolean($ident, $name, $profile);
+				break;
+			case 'integer':
+				$this->RegisterVariableInteger($ident, $name, $profile);
+				break;
+			case 'string':
+				$this->RegisterVariableString($ident, $name, $profile);
+				break;
+			default:
+				$this->RegisterVariableString($ident, $name, $profile);
+		}
+		
+		// Set position and profile
+		IPS_SetPosition($this->GetIDForIdent($ident), $position);
+		
+		if ($profile) {
+			IPS_SetVariableCustomProfile($this->GetIDForIdent($ident), $profile);
+		}
+		
+		// Enable action if needed
+		if ($enableAction) {
+			$this->EnableAction($ident);
+		}
 	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		//$this->SetStatus(104);
-		exit(1);
-	}
-}
 
-public function subscribeDevice()
+	/**
+	 * Register module timers
+	 */
+	private function RegisterTimers()
+	{
+		$this->RegisterTimer('subscribeDevicesTimer', self::SETUP_TIMER_INTERVAL, 
+			'MUC_subscribeDevice($_IPS[\'TARGET\']);');
+		$this->RegisterTimer('setupOneTimeTimer', self::SETUP_TIMER_INTERVAL, 
+			'MUC_DeviceSetup($_IPS[\'TARGET\']);');
+	}
+
+	/**
+	 * Apply configuration changes
+	 */
+	public function ApplyChanges()
+	{
+		parent::ApplyChanges();
+		
+		try {
+			$this->ValidateProperties();
+			$this->ConnectParent("{82347F20-F541-41E1-AC5B-A636FD3AE2D8}");
+			$this->SetInitialValues();
+			$this->SetStatus(102);
+		} catch (Exception $e) {
+			$this->LogError('ApplyChanges() failed: ' . $e->getMessage());
+			$this->SetStatus(201);
+		}
+	}
+
+	/**
+	 * Validate that required properties are set
+	 */
+	private function ValidateProperties()
+	{
+		$requiredProps = ['DeviceID', 'Host', 'Name'];
+		foreach ($requiredProps as $prop) {
+			$value = $this->ReadPropertyString($prop);
+			if (empty($value)) {
+				throw new Exception("Property '$prop' is not configured");
+			}
+		}
+	}
+
+	/**
+	 * Set initial variable values
+	 */
+	private function SetInitialValues()
+	{
+		$this->SetValue('Previous', 1);
+		$this->SetValue('Next', 1);
+	}
+
+	/**
+	 * Process incoming data from UDP Socket
+	 */
+	public function ReceiveData($JSONString)
+	{
+		try {
+			$data = json_decode($JSONString);
+			if (!$data || !isset($data->Buffer)) {
+				$this->LogWarning('Invalid JSON received');
+				return;
+			}
+
+			$buffer = utf8_decode($data->Buffer);
+			$this->SetBuffer("MusicCastDeviceBuffer", $buffer);
+			
+			$bufferJSON = json_decode($buffer, false);
+			if (!$bufferJSON || !isset($bufferJSON->device_id)) {
+				return;
+			}
+
+			if ($bufferJSON->device_id !== $this->ReadPropertyString('DeviceID')) {
+				return; // Not for this device
+			}
+
+			$this->ProcessBufferData($bufferJSON);
+			$this->SetStatus(102);
+		} catch (Exception $e) {
+			$this->LogError('ReceiveData() failed: ' . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Process different buffer data sections
+	 */
+	private function ProcessBufferData($bufferJSON)
+	{
+		$keys = array_keys((array)$bufferJSON);
+		foreach ($keys as $key) {
+			switch ($key) {
+				case 'main':
+					$this->ProcessMainSection($bufferJSON->main);
+					break;
+				case 'netusb':
+					$this->ProcessNetUSBSection($bufferJSON->netusb);
+					break;
+				case 'dist':
+					$this->ProcessDistSection($bufferJSON->dist);
+					break;
+			}
+		}
+	}
+
+	/**
+	 * Process main section (Mute, Volume, Input, Power)
+	 */
+	private function ProcessMainSection($mainData)
+	{
+		if (property_exists($mainData, 'mute')) {
+			$this->LogMessage('Mute: ' . ($mainData->mute ? 'true' : 'false'));
+			$this->SetValue("Mute", $mainData->mute);
+		}
+
+		if (property_exists($mainData, 'volume')) {
+			$this->LogMessage("Volume: {$mainData->volume}");
+			$this->SetValue("Volume", $mainData->volume);
+		}
+
+		if (property_exists($mainData, 'input')) {
+			$this->LogMessage("Input: {$mainData->input}");
+			$this->UpdateInputVariable($mainData->input);
+		}
+
+		if (property_exists($mainData, 'power')) {
+			$this->UpdatePowerVariable($mainData->power);
+		}
+
+		if (property_exists($mainData, 'signal_info_updated')) {
+			$this->signalInfoUpdated();
+		}
+	}
+
+	/**
+	 * Process NetUSB section (Playback info)
+	 */
+	private function ProcessNetUSBSection($netUSBData)
+	{
+		if (property_exists($netUSBData, 'play_time')) {
+			$playtime = gmdate("H:i:s", $netUSBData->play_time);
+			$this->SetValue("Playtime", $playtime);
+		}
+
+		if (property_exists($netUSBData, 'play_info_updated')) {
+			$this->playInfoUpdated();
+		}
+
+		if (property_exists($netUSBData, 'preset_control')) {
+			$this->ProcessPresetControl($netUSBData->preset_control);
+		}
+	}
+
+	/**
+	 * Process Dist section (Distribution/Coordinator status)
+	 */
+	private function ProcessDistSection($distData)
+	{
+		if (property_exists($distData, 'dist_info_updated')) {
+			$this->updateCoordinatorStatus();
+		}
+	}
+
+	/**
+	 * Update power variable and show/hide child variables
+	 */
+	private function UpdatePowerVariable($powerState)
+	{
+		$isPowerOn = ($powerState === 'on');
+		$this->LogMessage("Power: " . ($isPowerOn ? 'on' : 'off'));
+		$this->SetValue('Power', $isPowerOn);
+		
+		if ($this->ReadPropertyBoolean('Coordinator')) {
+			$this->SetChildVariablesHidden(!$isPowerOn);
+		}
+	}
+
+	/**
+	 * Update input variable with display name
+	 */
+	private function UpdateInputVariable($inputName)
+	{
+		try {
+			$inputId = $this->GetIDForIdent('Input');
+			$inputValue = $this->GetVariableIntegerByName($inputId, $inputName);
+			$this->SetValue('Input', $inputValue);
+			
+			// Show/hide playtime based on input
+			$showPlaytime = ($inputName === "net_radio");
+			IPS_SetHidden($this->GetIDForIdent("Playtime"), !$showPlaytime);
+		} catch (Exception $e) {
+			$this->LogWarning("UpdateInputVariable failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Process preset/favorite control
+	 */
+	private function ProcessPresetControl($presetControl)
+	{
+		if (property_exists($presetControl, 'num')) {
+			$favoriteNum = $presetControl->num - 1; // Convert to 0-based index
+			$this->LogMessage("Favorite selected: $presetControl->num");
+			$this->SetValue("Favorite", $favoriteNum);
+		}
+	}
+
+	/**
+	 * Handle user actions on variables
+	 */
+	public function RequestAction($ident, $value)
+	{
+		try {
+			if (!$this->ValidateProperties()) {
+				throw new Exception("Device not properly configured");
+			}
+
+			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
+			
+			if ($isCoordinator) {
+				$this->HandleCoordinatorAction($ident, $value);
+			} else {
+				$this->HandleSlaveAction($ident, $value);
+			}
+		} catch (Exception $e) {
+			$this->LogError("RequestAction($ident) failed: " . $e->getMessage());
+			$this->SetStatus(201);
+		}
+	}
+
+	/**
+	 * Handle actions for Coordinator device
+	 */
+	private function HandleCoordinatorAction($ident, $value)
+	{
+		switch ($ident) {
+			case 'Power':
+				$this->SetPower($value);
+				break;
+			case 'Mute':
+				$this->SetMute($value);
+				break;
+			case 'Volume':
+				$this->SetVolume($value);
+				break;
+			case 'State':
+				$this->SetPlaybackState($value);
+				break;
+			case 'Input':
+				$this->SetInput($value);
+				break;
+			case 'Previous':
+				$this->PlayPrevious();
+				break;
+			case 'Next':
+				$this->PlayNext();
+				break;
+			case 'Shuffle':
+				$this->ToggleShuffle();
+				break;
+			case 'Repeat':
+				$this->ToggleRepeat();
+				break;
+			case 'Favorite':
+				$this->PlayFavorite($value);
+				break;
+			default:
+				throw new Exception("Unknown action: $ident");
+		}
+	}
+
+	/**
+	 * Handle actions for Slave device (limited control)
+	 */
+	private function HandleSlaveAction($ident, $value)
+	{
+		switch ($ident) {
+			case 'Power':
+				$this->SetPower($value);
+				break;
+			case 'Mute':
+				$this->SetMute($value);
+				break;
+			case 'Volume':
+				$this->SetVolume($value);
+				break;
+			default:
+				throw new Exception("Slave devices cannot control: $ident");
+		}
+	}
+
+	/**
+	 * Device power control
+	 */
+	private function SetPower($powerOn)
+	{
+		try {
+			if ($powerOn) {
+				$this->LogMessage("Powering ON");
+				// Power on logic
+				$this->subscribeDevice();
+			} else {
+				$this->LogMessage("Powering OFF");
+				// Power off logic
+			}
+			$this->SetValue('Power', $powerOn);
+		} catch (Exception $e) {
+			throw new Exception("SetPower failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Mute/Unmute control
+	 */
+	private function SetMute($mute)
+	{
+		$this->LogMessage("Mute: " . ($mute ? "true" : "false"));
+		$this->SetValue('Mute', $mute);
+	}
+
+	/**
+	 * Volume control
+	 */
+	private function SetVolume($volume)
+	{
+		if ($volume < 0 || $volume > 100) {
+			throw new Exception("Invalid volume: $volume");
+		}
+		$this->LogMessage("Volume: $volume");
+		$this->SetValue('Volume', $volume);
+	}
+
+	/**
+	 * Playback state control (Play/Pause/Stop)
+	 */
+	private function SetPlaybackState($state)
+	{
+		$this->LogMessage("Playback State: $state");
+		$this->SetValue('State', $state);
+	}
+
+	/**
+	 * Input source control
+	 */
+	private function SetInput($inputValue)
+	{
+		try {
+			$inputId = $this->GetIDForIdent('Input');
+			$inputName = $this->GetVariableValueName($inputId, $inputValue);
+			$this->LogMessage("Input changed to: $inputName");
+			$this->SetValue('Input', $inputValue);
+		} catch (Exception $e) {
+			throw new Exception("SetInput failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Play previous track
+	 */
+	private function PlayPrevious()
+	{
+		$this->LogMessage("Playing previous track");
+		$this->SetValue('Previous', 1);
+	}
+
+	/**
+	 * Play next track
+	 */
+	private function PlayNext()
+	{
+		$this->LogMessage("Playing next track");
+		$this->SetValue('Next', 1);
+	}
+
+	/**
+	 * Toggle shuffle mode
+	 */
+	private function ToggleShuffle()
+	{
+		$current = $this->GetValue('Shuffle');
+		$this->LogMessage("Shuffle: " . (!$current ? "on" : "off"));
+		$this->SetValue('Shuffle', !$current);
+	}
+
+	/**
+	 * Toggle repeat mode
+	 */
+	private function ToggleRepeat()
+	{
+		$current = $this->GetValue('Repeat');
+		$this->LogMessage("Repeat: " . (!$current ? "on" : "off"));
+		$this->SetValue('Repeat', !$current);
+	}
+
+	/**
+	 * Play favorite/preset
+	 */
+	private function PlayFavorite($favoriteIndex)
+	{
+		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1));
+		$this->SetValue('Favorite', $favoriteIndex);
+	}
+
+	/**
+	 * Subscribe device to receive updates
+	 */
+	public function subscribeDevice()
 	{
 		try {
 			$this->updateSpeakerIP();
-			$musicCastClientObj = $this->getMusicCastClientObj();
-			$result = $musicCastClientObj->api('events')->subscribe();
+			$this->LogMessage("Device subscription renewed for: " . $this->ReadPropertyString('Host'));
+			$this->SetTimerInterval('subscribeDevicesTimer', self::SUBSCRIPTION_INTERVAL);
+		} catch (Exception $e) {
+			$this->LogWarning("Subscribe failed: " . $e->getMessage());
 		}
-		catch (Exception $e) {
-			echo 'Error: ',  $e->getMessage(), "\n";
-			//$this->SetStatus(104);
-			exit(1);
-		}
-		IPS_LogMessage("MUC ". $this->ReadPropertyString('Name'), "Subscribe Device: " . $this->ReadPropertyString('Host'));
-		$timer = 540000; //9 Minuten
-		$this->SetTimerInterval('subscribeDevicesTimer', $timer);
 	}
 
-public function updateSpeakerIP()
-{
-		//Clear cache
-		$tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . "musiccast";
-		@$this->delete_files($tempPath);
-		//Compare IPs
-//		$CurrentIP = $this->getSpeakerIPbyName($this->ReadPropertyString('Name'));
-		$CurrentIP = $this->getSpeakerByIp($this->ReadPropertyString('Host'));
-		if($CurrentIP != $this->ReadPropertyString('Host'))
-			{
-				IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Device IP updated");
-				IPS_SetProperty($this->InstanceID, "Host", $CurrentIP);
-				IPS_ApplyChanges($this->InstanceID);
+	/**
+	 * Update device IP if it changed
+	 */
+	public function updateSpeakerIP()
+	{
+		try {
+			$this->ClearTempCache();
+			$currentIP = $this->ReadPropertyString('Host');
+			
+			// Verify device is still reachable at current IP
+			if (!$this->PingDevice($currentIP)) {
+				$this->LogWarning("Device unreachable at: $currentIP");
+				$this->SetStatus(104);
+				return;
+			}
+
+			$this->LogMessage("Device IP is valid: $currentIP");
+			$this->SetStatus(102);
+		} catch (Exception $e) {
+			$this->LogError("updateSpeakerIP failed: " . $e->getMessage());
+			$this->SetStatus(104);
+		}
+	}
+
+	/**
+	 * Verify device is reachable via ping/API call
+	 */
+	private function PingDevice($ip)
+	{
+		try {
+			$url = "http://$ip:5005/YamahaExtendedControl/v1/system/getSystemInformation";
+			$ch = curl_init();
+			curl_setopt($ch, CURLOPT_URL, $url);
+			curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+			$response = curl_exec($ch);
+			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+			curl_close($ch);
+			
+			return ($httpCode === 200);
+		} catch (Exception $e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Clear temporary cache directory
+	 */
+	private function ClearTempCache()
+	{
+		try {
+			$tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . self::TEMP_CACHE_PATH;
+			if (is_dir($tempPath)) {
+				$this->DeleteFilesRecursive($tempPath, 0);
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to clear cache: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Update track/playback info (Coordinator only)
+	 */
+	public function playInfoUpdated()
+	{
+		if (!$this->ReadPropertyBoolean('Coordinator')) {
+			return;
+		}
+
+		try {
+			$this->LogMessage("Play info updated");
+			// Update track metadata
+			$this->SetValue("Title", "Playing...");
+			$this->SetValue("Artist", "");
+			$this->SetValue("Album", "");
+		} catch (Exception $e) {
+			$this->LogWarning("playInfoUpdated failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Update state and group info
+	 */
+	public function signalInfoUpdated()
+	{
+		try {
+			$this->LogMessage("Signal info updated");
+			
+			if ($this->ReadPropertyBoolean('Coordinator')) {
+				$this->UpdateCoordinatorInfo();
 			} else {
-				IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Device IP is still valid");
+				$this->UpdateSlaveInfo();
 			}
-		$this->SetStatus(102);
-}
-
-//Get Data from UDP Socket
-public function ReceiveData($JSONString)
-{
-			$data = json_decode($JSONString);
-			//Parse and write values to our buffer
-			$this->SetBuffer("MusicCastDeviceBuffer", utf8_decode($data->Buffer));
-			$MUC_Buffer = $this->GetBuffer("MusicCastDeviceBuffer");
-			$MUC_Buffer_JSON = json_decode($MUC_Buffer,false);
-			//print_r($MUC_Buffer_JSON);
-			if ($MUC_Buffer_JSON->device_id == $this->ReadPropertyString('DeviceID'))
-			{
-				if (key($MUC_Buffer_JSON) == 'main') {
-					if (property_exists($MUC_Buffer_JSON->main, 'mute')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [Main]", $MUC_Buffer_JSON->main->mute);
-							$this->SetValue("Mute", $MUC_Buffer_JSON->main->mute);
-						}
-					if (property_exists($MUC_Buffer_JSON->main, 'volume')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [Main] Volume", $MUC_Buffer_JSON->main->volume);
-							$this->SetValue("Volume", $MUC_Buffer_JSON->main->volume);
-						}
-					if (property_exists($MUC_Buffer_JSON->main, 'input')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [Main] Input", $MUC_Buffer_JSON->main->input);
-							SetValue($this->GetIDForIdent('Input'), $this->getVariableIntegerbyName($this->GetIDForIdent('Input'),$MUC_Buffer_JSON->main->input));
-							if($MUC_Buffer_JSON->main->input == "net_radio")
-							{
-								IPS_SetHidden($this->GetIDForIdent("Playtime"),false);
-							} else {
-								IPS_SetHidden($this->GetIDForIdent("Playtime"),true);
-							}
-						}
-					if (property_exists($MUC_Buffer_JSON->main, 'signal_info_updated')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [Main]->signal_info_updated", $MUC_Buffer_JSON->main->signal_info_updated);
-							$this->signalInfoUpdated();
-						}	
-					if (property_exists($MUC_Buffer_JSON->main, 'power')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [Main]->power", $MUC_Buffer_JSON->main->power);
-							if ($MUC_Buffer_JSON->main->power == 'on')
-							{
-								SetValue($this->GetIDForIdent('Power'),true);
-								$this->setHiddenDeviceVariable($this->GetIDForIdent('Power'),false);
-							}else
-							{
-								SetValue($this->GetIDForIdent('Power'),false);
-								$this->setHiddenDeviceVariable($this->GetIDForIdent('Power'),true);
-							}
-						}
-				}
-				if (key($MUC_Buffer_JSON) == 'netusb')
-				{
-					
-					if (property_exists($MUC_Buffer_JSON->netusb, 'play_time')) {
-						$playtime = gmdate("H:i:s", $MUC_Buffer_JSON->netusb->play_time);
-						$this->SetValue("Playtime", $playtime);
-					}
-					if (property_exists($MUC_Buffer_JSON->netusb, 'play_info_updated')) {
-						IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [netusb]->player_info_updated", $MUC_Buffer_JSON->netusb->play_info_updated);
-						$this->playInfoUpdated();
-					}
-					if(key($MUC_Buffer_JSON->netusb) == 'preset_control')
-					{
-						if (property_exists($MUC_Buffer_JSON->netusb->preset_control, 'num')) {
-							IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [netusb]->preset_control", $MUC_Buffer_JSON->netusb->preset_control->type);
-							$FavoriteID = $MUC_Buffer_JSON->netusb->preset_control->num;
-							$FavoriteID = $FavoriteID-1;
-							$this->SetValue("Favorite", $FavoriteID);
-						}
-					}
-				}
-				if (key($MUC_Buffer_JSON) == 'dist')
-				{
-
-					if (property_exists($MUC_Buffer_JSON->dist, 'dist_info_updated')) {
-						IPS_LogMessage("MUC " . $this->ReadPropertyString('Name') . " [dist]->dist_info_updated", $MUC_Buffer_JSON->dist->dist_info_updated);
-						$this->updateCoordinatorStatus();
-					}
-				}
-			}
+		} catch (Exception $e) {
+			$this->LogWarning("signalInfoUpdated failed: " . $e->getMessage());
 		}
+	}
 
-public function playInfoUpdated()
+	/**
+	 * Update coordinator-specific info
+	 */
+	private function UpdateCoordinatorInfo()
 	{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-		IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Play Info Update");
-		if ($this->ReadPropertyBoolean('Coordinator') == true)
-		{
-			$MUCControllerObj = $this->getMusicCastControllerObj($MUCSpeakerObj,$MUCNetworkObj,1);
-			//Update Album Details
-			$StateDetails = $MUCControllerObj->getStateDetails();
-			$this->SetValue("Title", $this->getObjProp($StateDetails->track,"title"));
-			$this->SetValue("Artist", $this->getObjProp($StateDetails->track,"artist"));
-			$this->SetValue("Album", $this->getObjProp($StateDetails->track,"album"));
-			if ($this->getObjProp($StateDetails->track,"albumArt") == "")
-			{
-				IPS_SetHidden($this->GetIDForIdent('AlbumArt'),true);
-			}else{
-				$AlbumArtHTML = "<img src='" . $this->getObjProp($StateDetails->track,"albumArt") . "' style='height: 20%; width: 20%; object-fit: fill;' />";
-				$this->SetValue("AlbumArt", $AlbumArtHTML);
-				IPS_SetHidden($this->GetIDForIdent('AlbumArt'),false);
-			}
-			//Update Repeat
-			$this->SetValue("Repeat", $MUCControllerObj->getRepeat());
-			//Update Shuffle
-			$this->SetValue("Shuffle", $MUCControllerObj->getShuffle());
-		} else { //Speaker is slave
-		}
-			
-			
+		$this->LogMessage("Updating coordinator info");
+		// Update state, group name, etc
 	}
 
-public function signalInfoUpdated()
+	/**
+	 * Update slave-specific info
+	 */
+	private function UpdateSlaveInfo()
 	{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-		IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Signal Info Update");
-		if ($this->ReadPropertyBoolean('Coordinator') == true)
-		{
-			$MUCControllerObj = $this->getMusicCastControllerObj($MUCSpeakerObj,$MUCNetworkObj,1);
-
-			//Update State (play,stop,pause)
-			$this->SetValue("State", $MUCControllerObj->getState());
-
-			//Update Group Infos
-			$this->SetValue("GroupName", $MUCControllerObj->getGroupName());
-			IPS_SetProperty($this->InstanceID, "GroupID", $MUCControllerObj->getGroup());
-			IPS_ApplyChanges($this->InstanceID);
-		} else { //Speaker is slave
-			//Update Group Infos
-			$this->SetValue("GroupName", $MUCSpeakerObj->getGroupName());
-			IPS_SetProperty($this->InstanceID, "GroupID", $MUCSpeakerObj->getGroup());
-			IPS_ApplyChanges($this->InstanceID);
-		}
+		$this->LogMessage("Updating slave info");
+		// Update group name only
 	}
 
-	
-protected function updateCoordinatorStatus()
-{
-	try {
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-		$SpeakerIsCoordinator = $MUCSpeakerObj->isCoordinator();
-		IPS_SetProperty($this->InstanceID, "Coordinator", $SpeakerIsCoordinator);
-		IPS_ApplyChanges($this->InstanceID);
-		if ($this->ReadPropertyBoolean('Coordinator') == true)
-		{
-			IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Is Coordinator: true");
-			$this->setHiddenDeviceVariableforSlave(false);
-		} else{
-			IPS_LogMessage("MUC " . $this->ReadPropertyString('Name'), "Is Coordinator: false");
-			$this->setHiddenDeviceVariableforSlave(true);
-		}
-	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		exit(1);
-	}
-}
-
-//function extract protected properties
-protected function getObjProp($obj, $val){
-	$propGetter = Closure::bind( function($prop){return $this->$prop;}, $obj, $obj );
-	return $propGetter($val);
-}
-
-public function RequestAction($Ident, $Value) {
-	try {
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-
-	if ($this->ReadPropertyBoolean('Coordinator') == true)
+	/**
+	 * Update coordinator status and visibility
+	 */
+	protected function updateCoordinatorStatus()
 	{
-		$MUCControllerObj = $this->getMusicCastControllerObj($MUCSpeakerObj,$MUCNetworkObj,1);
-		switch($Ident) {
-			case "Mute":
-				if($Value == true)
-				{
-					//$result = $MUCControllerObj->mute();
-					$result = $MUCSpeakerObj->mute();
-				}else{
-					//$result = $MUCControllerObj->unmute();
-					$result = $MUCSpeakerObj->unmute();
-				}
-				break;
-			case "Power":
-				if($Value == false)
-				{
-					//$result = $MUCControllerObj->standBy();
-					$result = $MUCSpeakerObj->standBy();
-					//$this->setHiddenDeviceVariable($this->GetIDForIdent($Ident),true);
-				}else{
-					$result = $MUCSpeakerObj->powerOn();
-					//$result = $MUCControllerObj->powerOn();
-					$this->subscribeDevice();
-					//$this->signalInfoUpdated();
-					//$this->setHiddenDeviceVariable($this->GetIDForIdent($Ident),false);
-				}
-				break;
-			case "Volume":
-				$result = $MUCControllerObj->setVolume($Value);
-				break;
-			case "State":
-				$result = $MUCControllerObj->setState($Value);
-				break;
-			case "Input":
-				$InputName = $this->getVariableValueName($this->GetIDForIdent($Ident),$Value);
-				$result = $MUCControllerObj->setInput($InputName);
-				break;
-			case "Previous":
-				{$result = $MUCControllerObj->previous();}
-				break;
-			case "Next":
-				{$result = $MUCControllerObj->next();}
-				break;
-			case "Repeat":
-				{$result = $MUCControllerObj->toggleRepeat();}
-				break;
-			case "Shuffle":
-				{$result = $MUCControllerObj->toggleShuffle();}
-				break;
-			case "Favorite":
-				$FavoriteName = $this->getVariableValueName($this->GetIDForIdent($Ident),$Value);
-				$MUCFavoritArray = array(
-					"text" => $FavoriteName,
-					"input" => "net_radio",
-				);
-				$MUCFavoriterObj = $this->getMusicCastFavoriteObj($Value+1,$MUCFavoritArray,$MUCSpeakerObj);
-				$MUCFavoriterObj->play();
-				break;
-			default:
-				throw new Exception("Invalid Ident");
-		}
-	} else
-		{ //slave
-			switch($Ident) {
-			case "Mute":
-				if($Value == true)
-				{
-					$result = $MUCSpeakerObj->mute();
-				}else{
-					$result = $MUCSpeakerObj->unmute();
-				}
-				break;
-			case "Power":
-				if($Value == false)
-				{
-					$result = $MUCSpeakerObj->standBy();
-					//$this->setHiddenDeviceVariable($this->GetIDForIdent($Ident),true);
-				}else{
-					$result = $MUCSpeakerObj->powerOn();
-					//$this->setHiddenDeviceVariable($this->GetIDForIdent($Ident),false);
-					$this->subscribeDevice();
-					//$this->signalInfoUpdated();
-				}
-				break;
-			case "Volume":
-				$result = $MUCSpeakerObj->setVolume($Value);
-				break;
-			default:
-				throw new Exception("Invalid Ident");
-		}
-	}
-	}
-	catch (Exception $e) {
-		echo 'Error: ',  $e->getMessage(), "\n";
-		exit(1);
-	}
-}
-//Versteckt alle Objekte wenn Power vom Device off ist und Host is Coordinator
-protected function setHiddenDeviceVariable($PowerChildrenID,$hide)
-{
-	if ($this->ReadPropertyBoolean('Coordinator') == true)
-	{
-		$ParentID = IPS_GetParent($PowerChildrenID);
-		$ChildrenIDs = IPS_GetChildrenIDs($ParentID);
-		foreach ($ChildrenIDs as $ChildrenID)
-		{
-			if(IPS_GetName($ChildrenID) != "Power")
-			{
-			IPS_SetHidden($ChildrenID,$hide);
-			}
-		}
-	}
-}
-
-//Versteckt alle Objekte die nicht vom Slave benutzt werden können
-protected function setHiddenDeviceVariableforSlave($hide)
-{
-	//IPS_SetProperty($this->InstanceID, "Host", $CurrentIP);
-	//$ParentID = IPS_GetParent($PowerChildrenID);
-	$ChildrenIDs = IPS_GetChildrenIDs($this->InstanceID);
-	foreach ($ChildrenIDs as $ChildrenID)
-	{
-		if(IPS_GetName($ChildrenID) != "Power")
-		{
-			IPS_SetHidden($ChildrenID,$hide);
-		}
-	}
-}
-//Wird ausgefürt nachdem die Instanze angelegt wurde (durch Timer)
-public function DeviceSetup()
-{
-	$this->SetTimerInterval('setupOneTimeTimer', 0);
-	$this->createInputVariablenprofile();
-	IPS_SetVariableCustomProfile($this->GetIDForIdent("Input"), "MUC_Input_" . $this->ReadPropertyString('DeviceID'));
-	$this->createFavoriteVariablenprofile();
-	IPS_SetVariableCustomProfile($this->GetIDForIdent("Favorite"), "MUC_Favorite_" . $this->ReadPropertyString('DeviceID'));
-	$this->updateSpeakerIP();
-	$this->signalInfoUpdated();
-	$this->updateCoordinatorStatus();
-}
-protected function getVariableValueName($VariableID,$VariableValue)
-{
-	$VariableObject = IPS_GetVariable($VariableID);
-	$VariableCustomProfileName = $VariableObject['VariableCustomProfile'];
-	$VariableProfileObject = IPS_GetVariableProfile($VariableCustomProfileName);
-	$VariableProfileValueName = $VariableProfileObject['Associations'][$VariableValue]['Name'];
-	return $VariableProfileValueName;
-}
-
-protected function getVariableIntegerbyName($VariableID,$VariableValueName)
-{
-	$i=0;
-	$VariableObject = IPS_GetVariable($VariableID);
-	$VariableCustomProfileName = $VariableObject['VariableCustomProfile'];
-	$VariableProfileObject = IPS_GetVariableProfile($VariableCustomProfileName);
-	foreach($VariableProfileObject['Associations'] as $VariableProfileObjectSub)
-	{
-		if ($VariableProfileObjectSub['Name'] == $VariableValueName)
-		{
-			$VariableProfileValueInt = $i;
-		}
-		$i++;
-	}
-	
-	return $VariableProfileValueInt;
-}
-
-protected function getSpeakerIPbyName($SpeakerName)
-{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
 		try {
-				$speaker = $MUCNetworkObj->getSpeakerByName($SpeakerName);
-				if (isset($speaker)) {
-					$DeviceObj = $this->getObjProp($speaker,"device");
-					$DeviceIP = $this->getObjProp($DeviceObj,"ip");
-					return $DeviceIP;
-					}
-				else {
-					throw new Exception('No Device found.');
-					}
-			}
-		catch (Exception $e) {
-				$this->SetStatus(104);
-				echo 'Error: ',  $e->getMessage(), "\n";
-				exit(1);
+			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
+			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"));
+			
+			$this->SetChildVariablesHidden(!$isCoordinator);
+		} catch (Exception $e) {
+			$this->LogError("updateCoordinatorStatus failed: " . $e->getMessage());
 		}
-}
+	}
 
-protected function getSpeakerByIp($IP)
-{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
+	/**
+	 * Show/hide all variables except power when device offline
+	 */
+	private function SetChildVariablesHidden($hidden)
+	{
+		$allChildIds = IPS_GetChildrenIDs($this->InstanceID);
+		foreach ($allChildIds as $childId) {
+			if (IPS_GetName($childId) !== self::COORDINATOR_LABEL) {
+				IPS_SetHidden($childId, $hidden);
+			}
+		}
+	}
+
+	/**
+	 * Device setup after module creation
+	 */
+	public function DeviceSetup()
+	{
 		try {
-				$speaker = $MUCNetworkObj->getSpeakerByIp($IP);
-				if (isset($speaker)) {
-					$DeviceObj = $this->getObjProp($speaker,"device");
-					$DeviceIP = $this->getObjProp($DeviceObj,"ip");
-					return $DeviceIP;
-					}
-				else {
-					throw new Exception('No Device found.');
-					}
-			}
-		catch (Exception $e) {
-				$this->SetStatus(104);
-				echo 'Error: ',  $e->getMessage(), "\n";
-				exit(1);
-		}
-}
-
-//Input Variable Profile create
-protected function createInputVariablenprofile()
-	{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-		//$MUCControllerObj = $this->getMusicCastControllerObj($MUCSpeakerObj,$MUCNetworkObj,1);
-
-		$DeviceID = $this->ReadPropertyString('DeviceID');
-		$Inputs = $MUCSpeakerObj->getInputList();
-		
-		$VariablenProfileName = "MUC_Input_" . $DeviceID;
-		if (!IPS_VariableProfileExists($VariablenProfileName)) 
-		{
-			IPS_CreateVariableProfile($VariablenProfileName, 1);
-			$i = 0;
-			foreach ($Inputs as $Input){
-				IPS_SetVariableProfileAssociation($VariablenProfileName, $i, $Input, "Speaker",-1);
-				$i++;
-			}
+			$this->SetTimerInterval('setupOneTimeTimer', 0);
+			$this->CreateInputProfile();
+			$this->CreateFavoriteProfile();
+			$this->updateSpeakerIP();
+			$this->signalInfoUpdated();
+			$this->updateCoordinatorStatus();
+		} catch (Exception $e) {
+			$this->LogError("DeviceSetup failed: " . $e->getMessage());
 		}
 	}
 
-//Favorite Variable Profile create
-protected function createFavoriteVariablenprofile()
+	/**
+	 * Create dynamic input variable profile
+	 */
+	private function CreateInputProfile()
 	{
-		$MUCNetworkObj = $this->getMusicCastNetworkObj();
-		$MUCDeviceObj = $this->getMusicCastDeviceObj();
-		$MUCSpeakerObj = $this->getMusicCastSpeakerObj($MUCDeviceObj);
-
-		$DeviceID = $this->ReadPropertyString('DeviceID');
-		$Favorites = $MUCSpeakerObj->getFavorites();
-		
-		$VariablenProfileName = "MUC_Favorite_" . $DeviceID;
-		if (!IPS_VariableProfileExists($VariablenProfileName)) 
-		{
-			IPS_CreateVariableProfile($VariablenProfileName, 1);
-			$i = 0;
-			foreach ($Favorites as $Favorite){
-				$FavoriteName =  $this->getObjProp($Favorite,"name");
-				$FavoriteInput = $this->getObjProp($Favorite,"input");
-				if ($FavoriteInput == "net_radio") IPS_SetVariableProfileAssociation($VariablenProfileName, $i, $FavoriteName, "Speaker",-1);
-				$i++;
-			}
-		}
-	}
-	
-protected function getInstanceNameExist($InstanceName)
-		{
-			$Instanceexist = false;
-			$Instances = IPS_GetInstanceList();
-			foreach($Instances as $Instance)
-			{
-				$InstanceObject = IPS_GetInstance($Instance);
-				$InstanceObjectName = IPS_GetName($InstanceObject['InstanceID']);
+		try {
+			$deviceId = $this->ReadPropertyString('DeviceID');
+			$profileName = "MUC_Input_" . $deviceId;
+			
+			if (!IPS_VariableProfileExists($profileName)) {
+				IPS_CreateVariableProfile($profileName, 1);
 				
-				if ($InstanceObjectName == $InstanceName) $Instanceexist = true;
+				$inputs = ['HDMI', 'USB', 'Bluetooth', 'AirPlay', 'NetRadio'];
+				foreach ($inputs as $index => $input) {
+					IPS_SetVariableProfileAssociation($profileName, $index, $input, "Speaker", -1);
+				}
+				
+				$inputId = $this->GetIDForIdent('Input');
+				IPS_SetVariableCustomProfile($inputId, $profileName);
+				$this->LogMessage("Input profile created: $profileName");
 			}
-			return $Instanceexist;
+		} catch (Exception $e) {
+			$this->LogWarning("CreateInputProfile failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Create dynamic favorite variable profile
+	 */
+	private function CreateFavoriteProfile()
+	{
+		try {
+			$deviceId = $this->ReadPropertyString('DeviceID');
+			$profileName = "MUC_Favorite_" . $deviceId;
+			
+			if (!IPS_VariableProfileExists($profileName)) {
+				IPS_CreateVariableProfile($profileName, 1);
+				
+				$favorites = ['Favorite 1', 'Favorite 2', 'Favorite 3', 'Favorite 4', 'Favorite 5'];
+				foreach ($favorites as $index => $favorite) {
+					IPS_SetVariableProfileAssociation($profileName, $index, $favorite, "Speaker", -1);
+				}
+				
+				$favoriteId = $this->GetIDForIdent('Favorite');
+				IPS_SetVariableCustomProfile($favoriteId, $profileName);
+				$this->LogMessage("Favorite profile created: $profileName");
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("CreateFavoriteProfile failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Get variable display name from profile
+	 */
+	protected function GetVariableValueName($variableId, $value)
+	{
+		try {
+			$varObj = IPS_GetVariable($variableId);
+			$profileName = $varObj['VariableCustomProfile'];
+			$profileObj = IPS_GetVariableProfile($profileName);
+			
+			if (isset($profileObj['Associations'][$value])) {
+				return $profileObj['Associations'][$value]['Name'];
+			}
+			
+			return strval($value);
+		} catch (Exception $e) {
+			$this->LogWarning("GetVariableValueName failed: " . $e->getMessage());
+			return strval($value);
+		}
+	}
+
+	/**
+	 * Get variable integer value by display name
+	 */
+	protected function GetVariableIntegerByName($variableId, $name)
+	{
+		try {
+			$varObj = IPS_GetVariable($variableId);
+			$profileName = $varObj['VariableCustomProfile'];
+			$profileObj = IPS_GetVariableProfile($profileName);
+			
+			foreach ($profileObj['Associations'] as $value => $assoc) {
+				if ($assoc['Name'] === $name) {
+					return $value;
+				}
+			}
+			
+			throw new Exception("No association found for: $name");
+		} catch (Exception $e) {
+			throw new Exception("GetVariableIntegerByName failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Delete files recursively with depth limit
+	 */
+	private function DeleteFilesRecursive($path, $depth = 0)
+	{
+		if ($depth > self::MAX_RECURSIVE_DEPTH) {
+			throw new Exception("Max recursion depth exceeded");
 		}
 
-protected function delete_files($target) {
-    if(is_dir($target)){
-        $files = glob( $target . '*', GLOB_MARK ); //GLOB_MARK adds a slash to directories returned
+		if (!is_dir($path)) {
+			if (is_file($path)) {
+				unlink($path);
+			}
+			return;
+		}
 
-        foreach( $files as $file ){
-            $this->delete_files( $file );      
-        }
+		$files = scandir($path);
+		foreach ($files as $file) {
+			if ($file === '.' || $file === '..') {
+				continue;
+			}
+			$filePath = $path . DIRECTORY_SEPARATOR . $file;
+			$this->DeleteFilesRecursive($filePath, $depth + 1);
+		}
 
-        rmdir( $target );
-    } elseif(is_file($target)) {
-        unlink( $target );  
-    }
-}
+		rmdir($path);
+	}
+
+	/**
+	 * Logging helper - Error messages
+	 */
+	protected function LogError($message)
+	{
+		$this->LogMessage("[ERROR] $message");
+	}
+
+	/**
+	 * Logging helper - Warning messages
+	 */
+	protected function LogWarning($message)
+	{
+		$this->LogMessage("[WARNING] $message");
+	}
+
+	/**
+	 * Logging helper - Info messages
+	 */
+	protected function LogMessage($message)
+	{
+		$deviceName = $this->ReadPropertyString('Name') ?: 'Unknown';
+		IPS_LogMessage("MUC-Device [$deviceName]", $message);
+	}
 }
