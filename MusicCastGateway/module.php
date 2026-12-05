@@ -1,7 +1,7 @@
 <?php
 
 // Include Composer autoloader for MusicCast API
-require_once __DIR__ . '/../libs/autoload.php';
+// require_once __DIR__ . '/../libs/autoload.php';
 
 /**
  * MusicCast Gateway Modul
