@@ -144,8 +144,9 @@ class MusicCastConfigurator extends IPSModule
 			}
 			
 			// Tritt Multicast-Gruppe bei (239.255.255.250:1900)
+			// IP_ADD_MEMBERSHIP = 5 (definiert in php_net.h)
 			$mreq = inet_pton('239.255.255.250') . pack('N', 0); // 0 = any interface
-			if (!socket_set_option($socket, IPPROTO_IP, IP_ADD_MEMBERSHIP, $mreq)) {
+			if (!socket_set_option($socket, IPPROTO_IP, 5, $mreq)) { // 5 = IP_ADD_MEMBERSHIP
 				throw new Exception('Multicast-Beitritt fehlgeschlagen');
 			}
 			
@@ -421,6 +422,94 @@ class MusicCastConfigurator extends IPSModule
 	 * Get available network interfaces
 	 * Returns options for form field
 	 */
+	/**
+	 * Generate form.json with current network interfaces
+	 * This is called during module initialization to populate the form with real IPs
+	 */
+	public function GetFormData(): string
+	{
+		// Get network interfaces
+		$networkInfo = Sys_GetNetworkInfo();
+		$interfaces = [];
+		
+		if ($networkInfo && is_array($networkInfo)) {
+			$index = 0;
+			foreach ($networkInfo as $interface) {
+				$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
+				$ip = isset($interface['IP']) ? $interface['IP'] : '';
+				$status = isset($interface['Status']) ? $interface['Status'] : 'disconnected';
+				
+				// Only show active interfaces
+				if ($status !== 'disconnected' && !empty($ip)) {
+					$interfaces[] = [
+						'caption' => "$ifName ($ip)",
+						'value' => (string)$index
+					];
+				}
+				
+				$index++;
+			}
+		}
+		
+		// Fallback
+		if (empty($interfaces)) {
+			$interfaces = [
+				['caption' => 'Interface 0', 'value' => '0'],
+				['caption' => 'Interface 1', 'value' => '1'],
+				['caption' => 'Interface 2', 'value' => '2'],
+				['caption' => 'Interface 3', 'value' => '3']
+			];
+		}
+		
+		return json_encode($interfaces);
+	}
+
+	/**
+	 * Get network interface options for form field
+	 * Returns array with IP addresses
+	 */
+	public function GetNetworkOptions(): array
+	{
+		$options = [];
+		
+		try {
+			$networkInfo = Sys_GetNetworkInfo();
+			
+			if ($networkInfo && is_array($networkInfo)) {
+				$index = 0;
+				foreach ($networkInfo as $interface) {
+					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
+					$ip = isset($interface['IP']) ? $interface['IP'] : '';
+					$status = isset($interface['Status']) ? $interface['Status'] : 'disconnected';
+					
+					// Only show active, configured interfaces
+					if ($status !== 'disconnected' && !empty($ip)) {
+						$caption = "$ifName ($ip)";
+						$options[] = [
+							'caption' => $caption,
+							'value' => $index
+						];
+					}
+					$index++;
+				}
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("GetNetworkOptions fehlgeschlagen: " . $e->getMessage());
+		}
+		
+		// Fallback: return at least some options
+		if (empty($options)) {
+			$options = [
+				['caption' => 'Interface 0', 'value' => 0],
+				['caption' => 'Interface 1', 'value' => 1],
+				['caption' => 'Interface 2', 'value' => 2],
+				['caption' => 'Interface 3', 'value' => 3]
+			];
+		}
+		
+		return $options;
+	}
+
 	/**
 	 * Get available network interfaces using native IP Symcon function
 	 * Returns options for form field

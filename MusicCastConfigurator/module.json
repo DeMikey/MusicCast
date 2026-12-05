@@ -4,8 +4,7 @@
 	"type": 2,
 	"vendor": "Yamaha",
 	"aliases": [
-		"MusicCast Configurator",
-		"Yamaha MusicCast Configurator"
+		"MusicCast Configurator"
 	],
 	"parentRequirements": [],
 	"childRequirements": ["{332C2875-7503-4054-95BE-250081AF03DF}"],

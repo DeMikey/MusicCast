@@ -1000,6 +1000,52 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
+	 * Get network interface options for form field
+	 * Returns array with IP addresses
+	 */
+	public function GetNetworkOptions(): array
+	{
+		$options = [];
+		
+		try {
+			$networkInfo = Sys_GetNetworkInfo();
+			
+			if ($networkInfo && is_array($networkInfo)) {
+				$index = 0;
+				foreach ($networkInfo as $interface) {
+					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
+					$ip = isset($interface['IP']) ? $interface['IP'] : '';
+					$status = isset($interface['Status']) ? $interface['Status'] : 'disconnected';
+					
+					// Only show active, configured interfaces
+					if ($status !== 'disconnected' && !empty($ip)) {
+						$caption = "$ifName ($ip)";
+						$options[] = [
+							'caption' => $caption,
+							'value' => $index
+						];
+					}
+					$index++;
+				}
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("GetNetworkOptions fehlgeschlagen: " . $e->getMessage());
+		}
+		
+		// Fallback: return at least some options
+		if (empty($options)) {
+			$options = [
+				['caption' => 'Interface 0', 'value' => 0],
+				['caption' => 'Interface 1', 'value' => 1],
+				['caption' => 'Interface 2', 'value' => 2],
+				['caption' => 'Interface 3', 'value' => 3]
+			];
+		}
+		
+		return $options;
+	}
+
+	/**
 	 * Get available network interfaces using native IP Symcon function
 	 * Returns options for form field
 	 */
