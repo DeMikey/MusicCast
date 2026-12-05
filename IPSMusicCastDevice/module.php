@@ -55,6 +55,8 @@ class IPSMusicCastDevice extends IPSModule
 		$this->RegisterPropertyString('DeviceID', '');
 		$this->RegisterPropertyString('Host', '');
 		$this->RegisterPropertyString('Name', '');
+		$this->RegisterPropertyInteger('Port', 80);
+		$this->RegisterPropertyInteger('NotificationPort', 41100);
 		$this->RegisterPropertyString('GroupID', '');
 		$this->RegisterPropertyBoolean('Coordinator', false);
 		$this->RegisterPropertyInteger('NetworkInterface', 0);
@@ -577,18 +579,27 @@ class IPSMusicCastDevice extends IPSModule
 
 	/**
 	 * Verify device is reachable via ping/API call
+	 * Uses configurable port (default: 80)
 	 */
 	private function PingDevice($ip)
 	{
 		try {
-			$url = "http://$ip:5005/YamahaExtendedControl/v1/system/getSystemInformation";
+			$port = $this->ReadPropertyInteger('Port');
 			
-			$this->LogMessage("Pinging device at: $ip", KL_MESSAGE);
+			// Try the configured port
+			if ($port === 5005) {
+				$url = "http://$ip:$port/YamahaExtendedControl/v1/system/getSystemInformation";
+			} else {
+				$url = "http://$ip:$port/"; // Simple HTTP root access for port 80 or other web ports
+			}
+			
+			$this->LogMessage("Pinging device at: $ip:$port", KL_MESSAGE);
+			$this->LogMessage("URL: $url", KL_MESSAGE);
 			
 			$ch = curl_init();
 			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+			curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
 			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 			curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 			
@@ -600,21 +611,22 @@ class IPSMusicCastDevice extends IPSModule
 			
 			$this->LogMessage("Ping result: HTTP $httpCode, cURL error: $curlErrNo ($curlError)", KL_MESSAGE);
 			
-			// Accept 200 OK and other success codes (some devices may return 201, 204)
+			// Accept 200-299 (success codes)
 			if ($httpCode >= 200 && $httpCode < 300) {
-				$this->LogMessage("Device is reachable! Response code: $httpCode", KL_MESSAGE);
+				$this->LogMessage("✓ Device is reachable on port $port! Response code: $httpCode", KL_MESSAGE);
 				return true;
 			}
 			
+			// If no curl error but got a response, device is reachable
+			if ($curlErrNo === 0 && !empty($response)) {
+				$this->LogMessage("✓ Device responded on port $port with code $httpCode", KL_MESSAGE);
+				return true;
+			}
+			
+			// Curl errors
 			if ($curlErrNo !== 0) {
-				$this->LogWarning("cURL error $curlErrNo: $curlError");
+				$this->LogWarning("cURL error $curlErrNo on port $port: $curlError");
 				return false;
-			}
-			
-			// If we got a response but non-2xx code, it might still be reachable
-			if (!empty($response)) {
-				$this->LogMessage("Device responded with code $httpCode (might still be OK)", KL_MESSAGE);
-				return true;
 			}
 			
 			return false;
@@ -864,6 +876,114 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
+	 * Listen for UDP state notifications from device
+	 * 
+	 * MusicCast devices send state updates via UDP to port 41100
+	 * This allows real-time updates without polling
+	 * 
+	 * @return void
+	 */
+	public function ListenForNotifications()
+	{
+		try {
+			$notificationPort = $this->ReadPropertyInteger('NotificationPort');
+			$host = $this->ReadPropertyString('Host');
+			
+			$this->LogMessage("Listening for UDP notifications on port $notificationPort from $host", KL_MESSAGE);
+			
+			// Erstelle UDP Socket
+			$socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+			if (!$socket) {
+				throw new Exception('UDP Socket konnte nicht erstellt werden');
+			}
+			
+			// Socket-Optionen setzen
+			socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
+			socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 300, 'usec' => 0]); // 5 Minuten Timeout
+			
+			// Binde Socket an Notification Port
+			if (!socket_bind($socket, '0.0.0.0', $notificationPort)) {
+				throw new Exception("Socket binding auf Port $notificationPort fehlgeschlagen");
+			}
+			
+			$this->LogMessage("UDP Listener gebunden auf Port $notificationPort", KL_MESSAGE);
+			
+			// Höre auf Nachrichten
+			while (true) {
+				$buffer = '';
+				$from = '';
+				$port = 0;
+				
+				$result = @socket_recvfrom($socket, $buffer, 4096, 0, $from, $port);
+				
+				if ($result === false) {
+					// Timeout oder Fehler
+					break;
+				}
+				
+				// Prüfe ob die Nachricht vom erwarteten Device kommt
+				if ($from !== $host) {
+					continue;
+				}
+				
+				$this->LogMessage("Notification empfangen von $from:$port", KL_MESSAGE);
+				
+				// Parse die Nachricht und update Variablen
+				$this->ProcessNotification($buffer);
+			}
+			
+			socket_close($socket);
+			$this->LogMessage("UDP Listener auf Port $notificationPort geschlossen", KL_MESSAGE);
+			
+		} catch (Exception $e) {
+			$this->LogError('ListenForNotifications() fehlgeschlagen: ' . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Process incoming UDP notification and update variables
+	 * 
+	 * @param string $data Notification data from device
+	 * @return void
+	 */
+	private function ProcessNotification(string $data)
+	{
+		try {
+			// Versuche JSON zu parse
+			$notification = json_decode($data, true);
+			
+			if ($notification === null) {
+				$this->LogWarning("Konnte Notification nicht als JSON parse: " . substr($data, 0, 100));
+				return;
+			}
+			
+			// Update Variablen basierend auf notification type
+			if (isset($notification['power'])) {
+				$this->SetValueBoolean('Power', $notification['power'] === 'on');
+				$this->LogMessage("Power aktualisiert: " . $notification['power'], KL_MESSAGE);
+			}
+			
+			if (isset($notification['volume'])) {
+				$this->SetValueInteger('Volume', (int)$notification['volume']);
+				$this->LogMessage("Volume aktualisiert: " . $notification['volume'], KL_MESSAGE);
+			}
+			
+			if (isset($notification['mute'])) {
+				$this->SetValueBoolean('Mute', $notification['mute'] === true);
+				$this->LogMessage("Mute aktualisiert: " . ($notification['mute'] ? 'true' : 'false'), KL_MESSAGE);
+			}
+			
+			if (isset($notification['play_info_type'])) {
+				$this->SetValueString('Title', $notification['play_info_type'] ?? '');
+				$this->LogMessage("PlayInfo aktualisiert", KL_MESSAGE);
+			}
+			
+		} catch (Exception $e) {
+			$this->LogWarning("ProcessNotification fehlgeschlagen: " . $e->getMessage());
+		}
+	}
+
+	/**
 	 * Logging helper - Error messages
 	 */
 	protected function LogError($message)
@@ -880,7 +1000,7 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Get available network interfaces
+	 * Get available network interfaces using native IP Symcon function
 	 * Returns options for form field
 	 */
 	public function GetNetworkInterfaces(): array
@@ -888,49 +1008,58 @@ class IPSMusicCastDevice extends IPSModule
 		$interfaces = [];
 		
 		try {
-			// Try to get network interfaces from system
-			$ifconfig = shell_exec('ip addr show 2>/dev/null || ifconfig 2>/dev/null');
+			// Use native IP Symcon function to get network info
+			$networkInfo = Sys_GetNetworkInfo();
 			
-			if ($ifconfig) {
-				$lines = explode("\n", $ifconfig);
+			if ($networkInfo && is_array($networkInfo)) {
 				$index = 0;
 				
-				foreach ($lines as $line) {
-					// Look for interface names (lines starting with number or "eth", "wlan", etc)
-					if (preg_match('/^(\d+):\s+([a-zA-Z0-9]+)/', $line, $matches)) {
-						$ifName = $matches[2];
+				foreach ($networkInfo as $interface) {
+					// Extract information from network interface
+					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
+					$ip = isset($interface['IP']) ? $interface['IP'] : 'unknown';
+					$status = isset($interface['Status']) ? $interface['Status'] : 'unknown';
+					
+					// Only show active interfaces
+					if ($status !== 'disconnected' && !empty($ip)) {
+						$caption = "$ifName ($ip)";
 						
-						// Extract IP from inet line
-						$ip = "unknown";
-						foreach ($lines as $checkLine) {
-							if (strpos($checkLine, "inet ") !== false && strpos($checkLine, $ifName) === false) {
-								if (preg_match('/inet\s+([0-9.]+)/', $checkLine, $ipMatch)) {
-									$ip = $ipMatch[1];
-									break;
-								}
-							}
+						// Add additional info if available
+						if (isset($interface['Netmask'])) {
+							$caption .= " [" . $interface['Netmask'] . "]";
 						}
 						
 						$interfaces[] = [
-							'caption' => "$ifName ($ip)",
+							'caption' => $caption,
 							'value' => $index
 						];
-						$index++;
 					}
+					
+					$index++;
 				}
 			}
 			
-			// Fallback: provide default options if interface detection fails
+			// Fallback: provide default options if no interfaces found
 			if (empty($interfaces)) {
+				$this->LogWarning("Keine aktiven Netzwerk-Interfaces gefunden, verwende Defaults");
 				$interfaces = [
-					['caption' => 'Interface 0 (default)', 'value' => 0],
+					['caption' => 'Interface 0 (Standard)', 'value' => 0],
 					['caption' => 'Interface 1', 'value' => 1],
 					['caption' => 'Interface 2', 'value' => 2],
 					['caption' => 'Interface 3', 'value' => 3]
 				];
 			}
+			
 		} catch (Exception $e) {
-			$this->LogWarning("Failed to get network interfaces: " . $e->getMessage());
+			$this->LogWarning("GetNetworkInterfaces fehlgeschlagen: " . $e->getMessage());
+			
+			// Fallback
+			$interfaces = [
+				['caption' => 'Interface 0 (Standard)', 'value' => 0],
+				['caption' => 'Interface 1', 'value' => 1],
+				['caption' => 'Interface 2', 'value' => 2],
+				['caption' => 'Interface 3', 'value' => 3]
+			];
 		}
 		
 		return $interfaces;

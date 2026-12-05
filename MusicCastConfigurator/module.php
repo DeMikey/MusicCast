@@ -35,6 +35,10 @@ class MusicCastConfigurator extends IPSModule
 		parent::Create();
 		
 		// Properties registrieren
+		$this->RegisterPropertyInteger('DiscoveryPort', 1900);
+		$this->RegisterPropertyInteger('DiscoveryTimeout', 10);
+		$this->RegisterPropertyInteger('APIPort', 80);
+		$this->RegisterPropertyInteger('NotificationPort', 41100);
 		$this->RegisterPropertyInteger('NetworkInterface', self::DEFAULT_NETWORK_INTERFACE);
 		$this->RegisterPropertyString('ManualDeviceIP', '');
 		$this->RegisterPropertyBoolean('UseManualIP', false);
@@ -110,31 +114,100 @@ class MusicCastConfigurator extends IPSModule
 	}
 
 	/**
-	 * Erkennt Devices im lokalen Netzwerk durch SSDP
+	 * Erkennt Devices im lokalen Netzwerk durch Multicast SSDP
 	 * 
 	 * @return array Gefundene Devices
 	 */
 	private function DiscoverDevicesInNetwork(): array
 	{
 		$devices = [];
-		$networkInterface = $this->ReadPropertyInteger('NetworkInterface');
 		
 		try {
-			$musicCastNetwork = new MusicCast\Network();
-			$musicCastNetwork->setNetworkInterface($networkInterface);
-			$musicCastNetwork->getSpeakers();
+			$discoveryPort = $this->ReadPropertyInteger('DiscoveryPort');
+			$discoveryTimeout = $this->ReadPropertyInteger('DiscoveryTimeout');
 			
-			$speakers = $this->GetObjectProperty($musicCastNetwork, "speakers");
-			$speakerIPs = array_keys($speakers);
+			$this->LogMessage("Starte Multicast Discovery auf Port $discoveryPort mit Timeout ${discoveryTimeout}s", KL_MESSAGE);
 			
-			foreach ($speakerIPs as $ip) {
-				$device = $this->GetDeviceInfo($ip);
+			// Erstelle UDP Socket für Multicast
+			$socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+			if (!$socket) {
+				throw new Exception('Socket konnte nicht erstellt werden');
+			}
+			
+			// Socket-Optionen setzen
+			socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
+			socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => $discoveryTimeout, 'usec' => 0]);
+			
+			// Binde Socket an Multicast-Adresse
+			if (!socket_bind($socket, '0.0.0.0', $discoveryPort)) {
+				throw new Exception('Socket binding fehlgeschlagen');
+			}
+			
+			// Tritt Multicast-Gruppe bei (239.255.255.250:1900)
+			$mreq = inet_pton('239.255.255.250') . pack('N', 0); // 0 = any interface
+			if (!socket_set_option($socket, IPPROTO_IP, IP_ADD_MEMBERSHIP, $mreq)) {
+				throw new Exception('Multicast-Beitritt fehlgeschlagen');
+			}
+			
+			// Sende SSDP M-SEARCH Anfrage
+			$ssdpRequest = "M-SEARCH * HTTP/1.1\r\n"
+				. "HOST: 239.255.255.250:1900\r\n"
+				. "MAN: \"ssdp:discover\"\r\n"
+				. "MX: $discoveryTimeout\r\n"
+				. "ST: ssdp:all\r\n"
+				. "\r\n";
+			
+			$this->LogMessage('Sende SSDP M-SEARCH Anfrage', KL_MESSAGE);
+			socket_sendto($socket, $ssdpRequest, strlen($ssdpRequest), 0, '239.255.255.250', $discoveryPort);
+			
+			// Sammle Antworten
+			$foundIPs = [];
+			$startTime = time();
+			
+			while ((time() - $startTime) < $discoveryTimeout) {
+				$buffer = '';
+				$from = '';
+				$port = 0;
+				
+				$result = @socket_recvfrom($socket, $buffer, 1024, 0, $from, $port);
+				
+				if ($result === false) {
+					// Timeout erreicht
+					break;
+				}
+				
+				// Extrahiere Location Header
+				if (preg_match('/LOCATION:\s*([^\r\n]+)/i', $buffer, $matches)) {
+					$location = trim($matches[1]);
+					
+					// Parse IP aus URL (z.B. http://192.168.1.100:5005/...)
+					if (preg_match('/http:\/\/([0-9.]+):/', $location, $ipMatch)) {
+						$ip = $ipMatch[1];
+						
+						if (!isset($foundIPs[$ip])) {
+							$foundIPs[$ip] = true;
+							$this->LogMessage("Multicast Response von: $ip", KL_MESSAGE);
+						}
+					}
+				}
+			}
+			
+			socket_close($socket);
+			
+			// Hole Device-Informationen von gefundenen IPs
+			$apiPort = $this->ReadPropertyInteger('APIPort');
+			$this->LogMessage("Found " . count($foundIPs) . " unique device(s)", KL_MESSAGE);
+			
+			foreach (array_keys($foundIPs) as $ip) {
+				// Versuche Device-Info via HTTP Port 80 zu holen
+				$device = $this->GetDeviceInfo($ip, $apiPort);
 				if ($device !== null) {
 					$devices[] = $device;
 				}
 			}
+			
 		} catch (Exception $e) {
-			$this->LogWarning('SSDP Discovery fehlgeschlagen: ' . $e->getMessage());
+			$this->LogWarning('Multicast Discovery fehlgeschlagen: ' . $e->getMessage());
 		}
 		
 		return $devices;
@@ -144,12 +217,14 @@ class MusicCastConfigurator extends IPSModule
 	 * Ruft Device-Informationen von einer IP-Adresse ab
 	 * 
 	 * @param string $ip IP-Adresse des Geräts
+	 * @param int $apiPort HTTP Control Port (Standard: 80)
 	 * @return array|null Device-Informationen oder null bei Fehler
 	 */
-	private function GetDeviceInfo(string $ip): ?array
+	private function GetDeviceInfo(string $ip, int $apiPort = 80): ?array
 	{
 		try {
-			$url = "http://$ip:" . self::MUSICCAST_API_PORT . "/YamahaExtendedControl/v1/system/getSystemInformation";
+			// Versuche Port 5005 (MusicCast Extended Control) zuerst
+			$url = "http://$ip:5005/YamahaExtendedControl/v1/system/getSystemInformation";
 			
 			$ch = curl_init();
 			curl_setopt($ch, CURLOPT_URL, $url);
@@ -159,14 +234,36 @@ class MusicCastConfigurator extends IPSModule
 			
 			$response = curl_exec($ch);
 			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+			$curlError = curl_error($ch);
 			curl_close($ch);
 			
+			// Fallback zu Port 80 wenn Port 5005 nicht verfügbar
 			if ($httpCode !== 200) {
-				return null;
+				$this->LogMessage("Port 5005 nicht erreichbar bei $ip, versuche Port $apiPort", KL_MESSAGE);
+				
+				// Versuche Standard HTTP Port
+				$url = "http://$ip:$apiPort/YamahaExtendedControl/v1/system/getSystemInformation";
+				
+				$ch = curl_init();
+				curl_setopt($ch, CURLOPT_URL, $url);
+				curl_setopt($ch, CURLOPT_TIMEOUT, self::MUSICCAST_API_TIMEOUT);
+				curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+				curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::MUSICCAST_API_TIMEOUT);
+				
+				$response = curl_exec($ch);
+				$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+				$curlError = curl_error($ch);
+				curl_close($ch);
+				
+				if ($httpCode !== 200) {
+					$this->LogWarning("Konnte Device-Info nicht abrufen von $ip (Port 5005 u. Port $apiPort): HTTP $httpCode, cURL: $curlError");
+					return null;
+				}
 			}
 			
 			$data = json_decode($response, true);
 			if ($data === null) {
+				$this->LogWarning("Ungültige JSON-Antwort von $ip");
 				return null;
 			}
 			
@@ -178,6 +275,7 @@ class MusicCastConfigurator extends IPSModule
 				'api_version' => $data['api_version'] ?? '1.0'
 			];
 		} catch (Exception $e) {
+			$this->LogWarning("Exception beim Abrufen der Device-Info von $ip: " . $e->getMessage());
 			return null;
 		}
 	}
@@ -323,54 +421,67 @@ class MusicCastConfigurator extends IPSModule
 	 * Get available network interfaces
 	 * Returns options for form field
 	 */
+	/**
+	 * Get available network interfaces using native IP Symcon function
+	 * Returns options for form field
+	 */
 	public function GetNetworkInterfaces(): array
 	{
 		$interfaces = [];
 		
 		try {
-			// Try to get network interfaces from system
-			$ifconfig = shell_exec('ip addr show 2>/dev/null || ifconfig 2>/dev/null');
+			// Use native IP Symcon function to get network info
+			$networkInfo = Sys_GetNetworkInfo();
 			
-			if ($ifconfig) {
-				$lines = explode("\n", $ifconfig);
+			if ($networkInfo && is_array($networkInfo)) {
 				$index = 0;
 				
-				foreach ($lines as $line) {
-					// Look for interface names (lines starting with number or "eth", "wlan", etc)
-					if (preg_match('/^(\d+):\s+([a-zA-Z0-9]+)/', $line, $matches)) {
-						$ifName = $matches[2];
+				foreach ($networkInfo as $interface) {
+					// Extract information from network interface
+					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
+					$ip = isset($interface['IP']) ? $interface['IP'] : 'unknown';
+					$status = isset($interface['Status']) ? $interface['Status'] : 'unknown';
+					
+					// Only show active interfaces
+					if ($status !== 'disconnected' && !empty($ip)) {
+						$caption = "$ifName ($ip)";
 						
-						// Extract IP from inet line
-						$ip = "unknown";
-						foreach ($lines as $checkLine) {
-							if (strpos($checkLine, "inet ") !== false && strpos($checkLine, $ifName) === false) {
-								if (preg_match('/inet\s+([0-9.]+)/', $checkLine, $ipMatch)) {
-									$ip = $ipMatch[1];
-									break;
-								}
-							}
+						// Add additional info if available
+						if (isset($interface['Netmask'])) {
+							$caption .= " [" . $interface['Netmask'] . "]";
 						}
 						
 						$interfaces[] = [
-							'caption' => "$ifName ($ip)",
+							'caption' => $caption,
 							'value' => $index
 						];
-						$index++;
 					}
+					
+					$index++;
 				}
 			}
 			
-			// Fallback: provide default options if interface detection fails
+			// Fallback: provide default options if no interfaces found
 			if (empty($interfaces)) {
+				$this->LogWarning("Keine aktiven Netzwerk-Interfaces gefunden, verwende Defaults");
 				$interfaces = [
-					['caption' => 'Interface 0 (default)', 'value' => 0],
+					['caption' => 'Interface 0 (Standard)', 'value' => 0],
 					['caption' => 'Interface 1', 'value' => 1],
 					['caption' => 'Interface 2', 'value' => 2],
 					['caption' => 'Interface 3', 'value' => 3]
 				];
 			}
+			
 		} catch (Exception $e) {
-			$this->LogWarning("Failed to get network interfaces: " . $e->getMessage());
+			$this->LogWarning("GetNetworkInterfaces fehlgeschlagen: " . $e->getMessage());
+			
+			// Fallback
+			$interfaces = [
+				['caption' => 'Interface 0 (Standard)', 'value' => 0],
+				['caption' => 'Interface 1', 'value' => 1],
+				['caption' => 'Interface 2', 'value' => 2],
+				['caption' => 'Interface 3', 'value' => 3]
+			];
 		}
 		
 		return $interfaces;

@@ -2,7 +2,43 @@
     "elements": [
         {
             "type": "Label",
+            "caption": "Discovery-Einstellungen"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "DiscoveryPort",
+            "caption": "Multicast Discovery Port",
+            "minimum": 1,
+            "maximum": 65535,
+            "digits": 0
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "DiscoveryTimeout",
+            "caption": "Discovery Timeout (Sekunden)",
+            "minimum": 1,
+            "maximum": 60,
+            "digits": 0
+        },
+        {
+            "type": "Label",
             "caption": "Netzwerk-Einstellungen"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "APIPort",
+            "caption": "MusicCast HTTP Control Port",
+            "minimum": 1,
+            "maximum": 65535,
+            "digits": 0
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "NotificationPort",
+            "caption": "UDP Notification Port",
+            "minimum": 1,
+            "maximum": 65535,
+            "digits": 0
         },
         {
             "type": "Select",
