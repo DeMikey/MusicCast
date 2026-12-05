@@ -1,7 +1,7 @@
 <?php
 
 /**
- * IPSMusicCastDevice Modul - Device Control
+ * MusicCastDevice Modul - Device Control
  * 
  * Verwaltet ein einzelnes Yamaha MusicCast Device mit:
  * - Power- & Volume-Kontrolle
@@ -13,7 +13,7 @@
  * @author Refactored 2026
  * @version 2.0
  */
-class IPSMusicCastDevice extends IPSModule
+class MusicCastDevice extends IPSModule
 {
 	// Alle Netzwerk-Zugriffe laufen über das MusicCast Gateway (Parent)
 	private const GATEWAY_MODULE_ID = '{C13D7F88-B8A6-4B75-B426-C0E5B1D8B9C2}';
