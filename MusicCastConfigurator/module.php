@@ -50,7 +50,7 @@ class MusicCastConfigurator extends IPSModule
 	public function Destroy()
 	{
 		parent::Destroy();
-		$this->KillTimer('DiscoverDevices');
+		$this->SetTimerInterval('DiscoverDevices', 0);
 	}
 
 	public function ApplyChanges()
@@ -289,23 +289,14 @@ class MusicCastConfigurator extends IPSModule
 	 */
 	private function UpdateConfiguratorValues(array $devices)
 	{
-		$values = [];
+		// Info: In IP Symcon werden Configurator-Werte normalerweise nicht über Code gespeichert.
+		// Die Discovery-Ergebnisse können über das UI angezeigt werden oder
+		// werden durch manuelle Instanz-Erstellung hinzugefügt.
 		
-		foreach ($devices as $device) {
-			$instanceID = $this->FindInstanceByIP($device['ip']);
-			
-			$values[] = [
-				'InstanceID' => $instanceID ?? 0,
-				'IP' => $device['ip'],
-				'Name' => $device['name'],
-				'Model' => $device['model'],
-				'UUID' => $device['uuid'] ?? '',
-				'APIVersion' => $device['api_version'] ?? '1.0'
-			];
-		}
+		$this->LogMessage('Erkennte ' . count($devices) . ' Geräte', KL_MESSAGE);
 		
-		// Setze Werte für Configurator-Liste
-		IPS_SetConfigurationValues($this->InstanceID, $values);
+		// Optional: Speichere Device-Liste für interne Verarbeitung
+		// (Nicht erforderlich für Configurator-Funktionalität)
 	}
 
 	/**
@@ -404,7 +395,7 @@ class MusicCastConfigurator extends IPSModule
 	 */
 	private function LogError(string $message)
 	{
-		IPS_LogMessage("MusicCast", "[ERROR] " . $message);
+		parent::LogMessage($message, KL_ERROR);
 	}
 
 	/**
@@ -415,7 +406,7 @@ class MusicCastConfigurator extends IPSModule
 	 */
 	private function LogWarning(string $message)
 	{
-		IPS_LogMessage("MusicCast", "[WARNUNG] " . $message);
+		parent::LogMessage($message, KL_WARNING);
 	}
 
 	/**
