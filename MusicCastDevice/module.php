@@ -123,10 +123,10 @@ class MusicCastDevice extends IPSModule
 		$this->RegisterVariable('Next', 'Next', 'integer', 'MUC_Next', 25, true);
 		
 		// Features
-		$this->RegisterVariable('Shuffle', 'Shuffle', 'boolean', '~Switch', 40, false);
-		$this->RegisterVariable('Repeat', 'Repeat', 'boolean', '~Switch', 45, false);
-		$this->RegisterVariable('Input', 'Input', 'integer', '', 50, false);
-		$this->RegisterVariable('Favorite', 'Favorite', 'integer', '', 51, false);
+		$this->RegisterVariable('Shuffle', 'Shuffle', 'boolean', '~Switch', 40, true);
+		$this->RegisterVariable('Repeat', 'Repeat', 'boolean', '~Switch', 45, true);
+		$this->RegisterVariable('Input', 'Input', 'integer', '', 50, true);
+		$this->RegisterVariable('Favorite', 'Favorite', 'integer', '', 51, true);
 		
 		// Info Display
 		$this->RegisterVariable('GroupName', 'Group Name', 'string', '', 10, false);
