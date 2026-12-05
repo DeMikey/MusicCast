@@ -15,6 +15,10 @@
  */
 class IPSMusicCastDevice extends IPSModule
 {
+	// Alle Netzwerk-Zugriffe laufen über das MusicCast Gateway (Parent)
+	private const GATEWAY_MODULE_ID = '{C13D7F88-B8A6-4B75-B426-C0E5B1D8B9C2}';
+	private const DATA_ID_TO_GATEWAY = '{D1A21138-9C67-4F56-97F9-A26B53ADCB53}';
+	
 	private const TEMP_CACHE_PATH = 'musiccast';
 	private const MAX_RECURSIVE_DEPTH = 10;
 	private const SUBSCRIPTION_INTERVAL = 540000; // 9 Minuten
@@ -30,6 +34,7 @@ class IPSMusicCastDevice extends IPSModule
 		
 		try {
 			$this->RegisterProperties();
+			$this->CreateStaticProfiles();
 			$this->RegisterVariables();
 			$this->RegisterTimers();
 		} catch (Exception $e) {
@@ -55,11 +60,45 @@ class IPSMusicCastDevice extends IPSModule
 		$this->RegisterPropertyString('DeviceID', '');
 		$this->RegisterPropertyString('Host', '');
 		$this->RegisterPropertyString('Name', '');
-		$this->RegisterPropertyInteger('Port', 80);
-		$this->RegisterPropertyInteger('NotificationPort', 41100);
 		$this->RegisterPropertyString('GroupID', '');
 		$this->RegisterPropertyBoolean('Coordinator', false);
-		$this->RegisterPropertyInteger('NetworkInterface', 0);
+	}
+
+	/**
+	 * Create or update a variable profile with the given associations
+	 * 
+	 * @param array $associations List of [value, label]
+	 * @param array|null $range [min, max, step] for profiles without associations
+	 */
+	private function EnsureProfile(string $name, int $type, array $associations, ?array $range = null)
+	{
+		if (!IPS_VariableProfileExists($name)) {
+			IPS_CreateVariableProfile($name, $type);
+		}
+		
+		foreach (IPS_GetVariableProfile($name)['Associations'] as $association) {
+			IPS_SetVariableProfileAssociation($name, $association['Value'], '', '', -1);
+		}
+		
+		foreach ($associations as [$value, $label]) {
+			IPS_SetVariableProfileAssociation($name, $value, $label, '', -1);
+		}
+		
+		if ($range !== null) {
+			IPS_SetVariableProfileValues($name, $range[0], $range[1], $range[2]);
+		}
+	}
+
+	/**
+	 * Profiles that do not depend on the device
+	 */
+	private function CreateStaticProfiles()
+	{
+		$this->EnsureProfile('MUC_State', 1, [[0, 'Stop'], [1, 'Pause'], [2, 'Play']]);
+		$this->EnsureProfile('MUC_Mute', 0, [[0, 'Unmuted'], [1, 'Muted']]);
+		$this->EnsureProfile('MUC_Previous', 1, [[1, 'Previous']]);
+		$this->EnsureProfile('MUC_Next', 1, [[1, 'Next']]);
+		$this->EnsureProfile('MUC_Volume', 1, [], [0, 100, 1]);
 	}
 
 	/**
@@ -145,7 +184,7 @@ class IPSMusicCastDevice extends IPSModule
 		
 		try {
 			$this->ValidateProperties();
-			$this->ConnectParent("{82347F20-F541-41E1-AC5B-A636FD3AE2D8}");
+			$this->ConnectParent(self::GATEWAY_MODULE_ID);
 			$this->SetInitialValues();
 			$this->SetStatus(102);
 		} catch (Exception $e) {
@@ -337,9 +376,7 @@ class IPSMusicCastDevice extends IPSModule
 	public function RequestAction($ident, $value)
 	{
 		try {
-			if (!$this->ValidateProperties()) {
-				throw new Exception("Device not properly configured");
-			}
+			$this->ValidateProperties();
 
 			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
 			
@@ -350,7 +387,6 @@ class IPSMusicCastDevice extends IPSModule
 			}
 		} catch (Exception $e) {
 			$this->LogError("RequestAction($ident) failed: " . $e->getMessage());
-			$this->SetStatus(201);
 		}
 	}
 
@@ -416,23 +452,31 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
+	 * Send a control command to the device via the gateway
+	 * 
+	 * @throws Exception when the device is not reachable or rejects the command
+	 */
+	private function SendCommand(string $path, array $params = [])
+	{
+		$result = $this->GatewayRequest($path, $params);
+		
+		if ($result === null) {
+			throw new Exception("Device not reachable ($path)");
+		}
+		
+		if (($result['response_code'] ?? -1) !== 0) {
+			throw new Exception("Device rejected $path (response_code " . ($result['response_code'] ?? 'n/a') . ")");
+		}
+	}
+
+	/**
 	 * Device power control
 	 */
 	private function SetPower($powerOn)
 	{
-		try {
-			if ($powerOn) {
-				$this->LogMessage("Powering ON", KL_MESSAGE);
-				// Power on logic
-				$this->subscribeDevice();
-			} else {
-				$this->LogMessage("Powering OFF", KL_MESSAGE);
-				// Power off logic
-			}
-			$this->SetValue('Power', $powerOn);
-		} catch (Exception $e) {
-			throw new Exception("SetPower failed: " . $e->getMessage());
-		}
+		$this->SendCommand('main/setPower', ['power' => $powerOn ? 'on' : 'standby']);
+		$this->LogMessage("Power: " . ($powerOn ? 'on' : 'standby'), KL_MESSAGE);
+		$this->UpdatePowerVariable($powerOn ? 'on' : 'standby');
 	}
 
 	/**
@@ -440,28 +484,38 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function SetMute($mute)
 	{
+		$this->SendCommand('main/setMute', ['enable' => $mute ? 'true' : 'false']);
 		$this->LogMessage("Mute: " . ($mute ? "true" : "false"), KL_MESSAGE);
 		$this->SetValue('Mute', $mute);
 	}
 
 	/**
-	 * Volume control
+	 * Volume control (range comes from the device, see CreateVolumeProfile)
 	 */
 	private function SetVolume($volume)
 	{
-		if ($volume < 0 || $volume > 100) {
+		$profile = IPS_GetVariableProfile(IPS_GetVariable($this->GetIDForIdent('Volume'))['VariableCustomProfile']);
+		if ($volume < $profile['MinValue'] || $volume > $profile['MaxValue']) {
 			throw new Exception("Invalid volume: $volume");
 		}
+		
+		$this->SendCommand('main/setVolume', ['volume' => (int)$volume]);
 		$this->LogMessage("Volume: $volume", KL_MESSAGE);
 		$this->SetValue('Volume', $volume);
 	}
 
 	/**
-	 * Playback state control (Play/Pause/Stop)
+	 * Playback state control (Stop/Pause/Play)
 	 */
 	private function SetPlaybackState($state)
 	{
-		$this->LogMessage("Playback State: $state", KL_MESSAGE);
+		$commands = [0 => 'stop', 1 => 'pause', 2 => 'play'];
+		if (!isset($commands[$state])) {
+			throw new Exception("Invalid playback state: $state");
+		}
+		
+		$this->SendCommand('netusb/setPlayback', ['playback' => $commands[$state]]);
+		$this->LogMessage("Playback State: {$commands[$state]}", KL_MESSAGE);
 		$this->SetValue('State', $state);
 	}
 
@@ -473,6 +527,7 @@ class IPSMusicCastDevice extends IPSModule
 		try {
 			$inputId = $this->GetIDForIdent('Input');
 			$inputName = $this->GetVariableValueName($inputId, $inputValue);
+			$this->SendCommand('main/setInput', ['input' => $inputName]);
 			$this->LogMessage("Input changed to: $inputName", KL_MESSAGE);
 			$this->SetValue('Input', $inputValue);
 		} catch (Exception $e) {
@@ -485,8 +540,8 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function PlayPrevious()
 	{
+		$this->SendCommand('netusb/setPlayback', ['playback' => 'previous']);
 		$this->LogMessage("Playing previous track", KL_MESSAGE);
-		$this->SetValue('Previous', 1);
 	}
 
 	/**
@@ -494,8 +549,8 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function PlayNext()
 	{
+		$this->SendCommand('netusb/setPlayback', ['playback' => 'next']);
 		$this->LogMessage("Playing next track", KL_MESSAGE);
-		$this->SetValue('Next', 1);
 	}
 
 	/**
@@ -503,6 +558,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function ToggleShuffle()
 	{
+		$this->SendCommand('netusb/toggleShuffle');
 		$current = $this->GetValue('Shuffle');
 		$this->LogMessage("Shuffle: " . (!$current ? "on" : "off"), KL_MESSAGE);
 		$this->SetValue('Shuffle', !$current);
@@ -513,16 +569,18 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function ToggleRepeat()
 	{
+		$this->SendCommand('netusb/toggleRepeat');
 		$current = $this->GetValue('Repeat');
 		$this->LogMessage("Repeat: " . (!$current ? "on" : "off"), KL_MESSAGE);
 		$this->SetValue('Repeat', !$current);
 	}
 
 	/**
-	 * Play favorite/preset
+	 * Play favorite/preset (variable is 0-based, the API counts from 1)
 	 */
 	private function PlayFavorite($favoriteIndex)
 	{
+		$this->SendCommand('netusb/recallPreset', ['zone' => 'main', 'num' => $favoriteIndex + 1]);
 		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1), KL_MESSAGE);
 		$this->SetValue('Favorite', $favoriteIndex);
 	}
@@ -560,8 +618,8 @@ class IPSMusicCastDevice extends IPSModule
 			
 			$this->LogMessage("Device: $deviceName, IP: $currentIP", KL_MESSAGE);
 			
-			// Verify device is still reachable at current IP
-			$this->LogMessage("Attempting to reach device at: $currentIP:5005", KL_MESSAGE);
+			// Verify device is still reachable at current IP (via Gateway)
+			$this->LogMessage("Checking device via gateway: $currentIP", KL_MESSAGE);
 			if (!$this->PingDevice($currentIP)) {
 				$this->LogWarning("Device unreachable at: $currentIP - Setting status to offline");
 				$this->SetStatus(104);
@@ -578,62 +636,60 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Verify device is reachable via ping/API call
-	 * Uses configurable port (default: 80)
+	 * Verify device is reachable and is the expected MusicCast device
+	 * The gateway also registers itself for the device's UDP notifications with every request
 	 */
 	private function PingDevice($ip)
 	{
-		try {
-			$port = $this->ReadPropertyInteger('Port');
-			
-			// Try the configured port
-			if ($port === 5005) {
-				$url = "http://$ip:$port/YamahaExtendedControl/v1/system/getSystemInformation";
-			} else {
-				$url = "http://$ip:$port/"; // Simple HTTP root access for port 80 or other web ports
-			}
-			
-			$this->LogMessage("Pinging device at: $ip:$port", KL_MESSAGE);
-			$this->LogMessage("URL: $url", KL_MESSAGE);
-			
-			$ch = curl_init();
-			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-			curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-			
-			$response = curl_exec($ch);
-			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-			$curlError = curl_error($ch);
-			$curlErrNo = curl_errno($ch);
-			curl_close($ch);
-			
-			$this->LogMessage("Ping result: HTTP $httpCode, cURL error: $curlErrNo ($curlError)", KL_MESSAGE);
-			
-			// Accept 200-299 (success codes)
-			if ($httpCode >= 200 && $httpCode < 300) {
-				$this->LogMessage("✓ Device is reachable on port $port! Response code: $httpCode", KL_MESSAGE);
-				return true;
-			}
-			
-			// If no curl error but got a response, device is reachable
-			if ($curlErrNo === 0 && !empty($response)) {
-				$this->LogMessage("✓ Device responded on port $port with code $httpCode", KL_MESSAGE);
-				return true;
-			}
-			
-			// Curl errors
-			if ($curlErrNo !== 0) {
-				$this->LogWarning("cURL error $curlErrNo on port $port: $curlError");
-				return false;
-			}
-			
-			return false;
-		} catch (Exception $e) {
-			$this->LogError("PingDevice exception: " . $e->getMessage());
+		$info = $this->GatewayRequest('system/getDeviceInfo');
+		
+		if ($info === null) {
+			$this->LogWarning("No response from device $ip via gateway");
 			return false;
 		}
+		
+		if (($info['response_code'] ?? -1) !== 0) {
+			$this->LogWarning("Device $ip returned response_code " . ($info['response_code'] ?? 'n/a'));
+			return false;
+		}
+		
+		$expectedId = $this->ReadPropertyString('DeviceID');
+		if (isset($info['device_id']) && $info['device_id'] !== $expectedId) {
+			$this->LogWarning("Device at $ip has ID {$info['device_id']}, expected $expectedId");
+			return false;
+		}
+		
+		return true;
+	}
+
+	/**
+	 * Send a request to the MusicCast API of this device via the gateway
+	 * 
+	 * @param string $path API path below /YamahaExtendedControl/v1/, e.g. 'main/getStatus'
+	 * @param array $params Query parameters
+	 * @return array|null Decoded device response or null when not reachable
+	 */
+	private function GatewayRequest(string $path, array $params = []): ?array
+	{
+		if (!$this->HasActiveParent()) {
+			$this->LogWarning("No active MusicCast Gateway connected");
+			return null;
+		}
+		
+		$result = $this->SendDataToParent(json_encode([
+			'DataID' => self::DATA_ID_TO_GATEWAY,
+			'Command' => 'Request',
+			'Host' => $this->ReadPropertyString('Host'),
+			'Path' => $path,
+			'Params' => $params
+		]));
+		
+		$response = json_decode((string)$result, true);
+		if (!is_array($response) || empty($response['Success'])) {
+			return null;
+		}
+		
+		return $response['Data'];
 	}
 
 	/**
@@ -661,11 +717,31 @@ class IPSMusicCastDevice extends IPSModule
 		}
 
 		try {
-			$this->LogMessage("Play info updated", KL_MESSAGE);
-			// Update track metadata
-			$this->SetValue("Title", "Playing...");
-			$this->SetValue("Artist", "");
-			$this->SetValue("Album", "");
+			$info = $this->GatewayRequest('netusb/getPlayInfo');
+			if ($info === null || ($info['response_code'] ?? -1) !== 0) {
+				return;
+			}
+			
+			$this->SetValue("Title", $info['track'] ?? '');
+			$this->SetValue("Artist", $info['artist'] ?? '');
+			$this->SetValue("Album", $info['album'] ?? '');
+			
+			$states = ['stop' => 0, 'pause' => 1, 'play' => 2];
+			if (isset($states[$info['playback'] ?? ''])) {
+				$this->SetValue('State', $states[$info['playback']]);
+			}
+			
+			if (isset($info['shuffle'])) {
+				$this->SetValue('Shuffle', $info['shuffle'] !== 'off');
+			}
+			if (isset($info['repeat'])) {
+				$this->SetValue('Repeat', $info['repeat'] !== 'off');
+			}
+			
+			// The cover is served by the device itself (HTTP port 80)
+			$artUrl = $info['albumart_url'] ?? '';
+			$this->SetValue('AlbumArt', $artUrl === '' ? '' :
+				'<img src="http://' . $this->ReadPropertyString('Host') . htmlspecialchars($artUrl) . '" width="150">');
 		} catch (Exception $e) {
 			$this->LogWarning("playInfoUpdated failed: " . $e->getMessage());
 		}
@@ -742,66 +818,133 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		try {
 			$this->SetTimerInterval('setupOneTimeTimer', 0);
-			$this->CreateInputProfile();
-			$this->CreateFavoriteProfile();
+			
+			$features = $this->GatewayRequest('system/getFeatures');
+			if ($features === null) {
+				$this->LogWarning("Could not read device features, profiles are not updated");
+			} else {
+				$this->CreateVolumeProfile($features);
+				$this->CreateInputProfile($features);
+				$this->CreateFavoriteProfile($features);
+			}
+			
 			$this->updateSpeakerIP();
 			$this->signalInfoUpdated();
 			$this->updateCoordinatorStatus();
+			$this->RefreshStatus();
 		} catch (Exception $e) {
 			$this->LogError("DeviceSetup failed: " . $e->getMessage());
 		}
 	}
 
 	/**
-	 * Create dynamic input variable profile
+	 * Read the current state from the device (power, volume, mute, input, playback)
 	 */
-	private function CreateInputProfile()
+	public function RefreshStatus()
 	{
 		try {
-			$deviceId = $this->ReadPropertyString('DeviceID');
-			$profileName = "MUC_Input_" . $deviceId;
-			
-			if (!IPS_VariableProfileExists($profileName)) {
-				IPS_CreateVariableProfile($profileName, 1);
-				
-				$inputs = ['HDMI', 'USB', 'Bluetooth', 'AirPlay', 'NetRadio'];
-				foreach ($inputs as $index => $input) {
-					IPS_SetVariableProfileAssociation($profileName, $index, $input, "Speaker", -1);
+			$status = $this->GatewayRequest('main/getStatus');
+			if ($status !== null && ($status['response_code'] ?? -1) === 0) {
+				$main = [];
+				foreach (['power', 'volume', 'mute', 'input'] as $key) {
+					if (isset($status[$key])) {
+						$main[$key] = $status[$key];
+					}
 				}
-				
-				$inputId = $this->GetIDForIdent('Input');
-				IPS_SetVariableCustomProfile($inputId, $profileName);
-				$this->LogMessage("Input profile created: $profileName", KL_MESSAGE);
+				$this->ProcessMainSection((object)$main);
 			}
+			
+			$this->playInfoUpdated();
+		} catch (Exception $e) {
+			$this->LogWarning("RefreshStatus failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Create dynamic input variable profile
+	 */
+	private function CreateInputProfile(array $features)
+	{
+		try {
+			$inputs = $this->GetMainZone($features)['input_list'] ?? [];
+			if (empty($inputs)) {
+				return;
+			}
+			
+			$profileName = "MUC_Input_" . $this->ReadPropertyString('DeviceID');
+			
+			// The input id is used as name, because the device reports inputs by id
+			$associations = [];
+			foreach (array_values($inputs) as $index => $input) {
+				$associations[] = [$index, $input];
+			}
+			$this->EnsureProfile($profileName, 1, $associations);
+			IPS_SetVariableCustomProfile($this->GetIDForIdent('Input'), $profileName);
+			$this->LogMessage("Input profile updated: $profileName (" . count($inputs) . " inputs)", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogWarning("CreateInputProfile failed: " . $e->getMessage());
 		}
 	}
 
 	/**
-	 * Create dynamic favorite variable profile
+	 * Create dynamic favorite variable profile (number of presets comes from the device)
 	 */
-	private function CreateFavoriteProfile()
+	private function CreateFavoriteProfile(array $features)
 	{
 		try {
-			$deviceId = $this->ReadPropertyString('DeviceID');
-			$profileName = "MUC_Favorite_" . $deviceId;
-			
-			if (!IPS_VariableProfileExists($profileName)) {
-				IPS_CreateVariableProfile($profileName, 1);
-				
-				$favorites = ['Favorite 1', 'Favorite 2', 'Favorite 3', 'Favorite 4', 'Favorite 5'];
-				foreach ($favorites as $index => $favorite) {
-					IPS_SetVariableProfileAssociation($profileName, $index, $favorite, "Speaker", -1);
-				}
-				
-				$favoriteId = $this->GetIDForIdent('Favorite');
-				IPS_SetVariableCustomProfile($favoriteId, $profileName);
-				$this->LogMessage("Favorite profile created: $profileName", KL_MESSAGE);
+			$presetCount = (int)($features['netusb']['preset']['num'] ?? 0);
+			if ($presetCount < 1) {
+				return;
 			}
+			
+			$profileName = "MUC_Favorite_" . $this->ReadPropertyString('DeviceID');
+			
+			$associations = [];
+			for ($index = 0; $index < $presetCount; $index++) {
+				$associations[] = [$index, 'Favorite ' . ($index + 1)];
+			}
+			$this->EnsureProfile($profileName, 1, $associations);
+			IPS_SetVariableCustomProfile($this->GetIDForIdent('Favorite'), $profileName);
+			$this->LogMessage("Favorite profile updated: $profileName ($presetCount presets)", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogWarning("CreateFavoriteProfile failed: " . $e->getMessage());
 		}
+	}
+
+	/**
+	 * Create dynamic volume profile (min/max/step come from the device)
+	 */
+	private function CreateVolumeProfile(array $features)
+	{
+		try {
+			foreach ($this->GetMainZone($features)['range_step'] ?? [] as $range) {
+				if (($range['id'] ?? '') !== 'volume') {
+					continue;
+				}
+				
+				$profileName = "MUC_Volume_" . $this->ReadPropertyString('DeviceID');
+				$this->EnsureProfile($profileName, 1, [], [$range['min'], $range['max'], $range['step']]);
+				IPS_SetVariableCustomProfile($this->GetIDForIdent('Volume'), $profileName);
+				$this->LogMessage("Volume profile updated: $profileName ({$range['min']}-{$range['max']})", KL_MESSAGE);
+				return;
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("CreateVolumeProfile failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Features of the main zone from system/getFeatures
+	 */
+	private function GetMainZone(array $features): array
+	{
+		foreach ($features['zone'] ?? [] as $zone) {
+			if (($zone['id'] ?? '') === 'main') {
+				return $zone;
+			}
+		}
+		
+		return [];
 	}
 
 	/**
@@ -814,8 +957,10 @@ class IPSMusicCastDevice extends IPSModule
 			$profileName = $varObj['VariableCustomProfile'];
 			$profileObj = IPS_GetVariableProfile($profileName);
 			
-			if (isset($profileObj['Associations'][$value])) {
-				return $profileObj['Associations'][$value]['Name'];
+			foreach ($profileObj['Associations'] as $association) {
+				if ($association['Value'] == $value) {
+					return $association['Name'];
+				}
 			}
 			
 			return strval($value);
@@ -835,9 +980,9 @@ class IPSMusicCastDevice extends IPSModule
 			$profileName = $varObj['VariableCustomProfile'];
 			$profileObj = IPS_GetVariableProfile($profileName);
 			
-			foreach ($profileObj['Associations'] as $value => $assoc) {
+			foreach ($profileObj['Associations'] as $assoc) {
 				if ($assoc['Name'] === $name) {
-					return $value;
+					return $assoc['Value'];
 				}
 			}
 			
@@ -876,114 +1021,6 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Listen for UDP state notifications from device
-	 * 
-	 * MusicCast devices send state updates via UDP to port 41100
-	 * This allows real-time updates without polling
-	 * 
-	 * @return void
-	 */
-	public function ListenForNotifications()
-	{
-		try {
-			$notificationPort = $this->ReadPropertyInteger('NotificationPort');
-			$host = $this->ReadPropertyString('Host');
-			
-			$this->LogMessage("Listening for UDP notifications on port $notificationPort from $host", KL_MESSAGE);
-			
-			// Erstelle UDP Socket
-			$socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
-			if (!$socket) {
-				throw new Exception('UDP Socket konnte nicht erstellt werden');
-			}
-			
-			// Socket-Optionen setzen
-			socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
-			socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 300, 'usec' => 0]); // 5 Minuten Timeout
-			
-			// Binde Socket an Notification Port
-			if (!socket_bind($socket, '0.0.0.0', $notificationPort)) {
-				throw new Exception("Socket binding auf Port $notificationPort fehlgeschlagen");
-			}
-			
-			$this->LogMessage("UDP Listener gebunden auf Port $notificationPort", KL_MESSAGE);
-			
-			// Höre auf Nachrichten
-			while (true) {
-				$buffer = '';
-				$from = '';
-				$port = 0;
-				
-				$result = @socket_recvfrom($socket, $buffer, 4096, 0, $from, $port);
-				
-				if ($result === false) {
-					// Timeout oder Fehler
-					break;
-				}
-				
-				// Prüfe ob die Nachricht vom erwarteten Device kommt
-				if ($from !== $host) {
-					continue;
-				}
-				
-				$this->LogMessage("Notification empfangen von $from:$port", KL_MESSAGE);
-				
-				// Parse die Nachricht und update Variablen
-				$this->ProcessNotification($buffer);
-			}
-			
-			socket_close($socket);
-			$this->LogMessage("UDP Listener auf Port $notificationPort geschlossen", KL_MESSAGE);
-			
-		} catch (Exception $e) {
-			$this->LogError('ListenForNotifications() fehlgeschlagen: ' . $e->getMessage());
-		}
-	}
-
-	/**
-	 * Process incoming UDP notification and update variables
-	 * 
-	 * @param string $data Notification data from device
-	 * @return void
-	 */
-	private function ProcessNotification(string $data)
-	{
-		try {
-			// Versuche JSON zu parse
-			$notification = json_decode($data, true);
-			
-			if ($notification === null) {
-				$this->LogWarning("Konnte Notification nicht als JSON parse: " . substr($data, 0, 100));
-				return;
-			}
-			
-			// Update Variablen basierend auf notification type
-			if (isset($notification['power'])) {
-				$this->SetValueBoolean('Power', $notification['power'] === 'on');
-				$this->LogMessage("Power aktualisiert: " . $notification['power'], KL_MESSAGE);
-			}
-			
-			if (isset($notification['volume'])) {
-				$this->SetValueInteger('Volume', (int)$notification['volume']);
-				$this->LogMessage("Volume aktualisiert: " . $notification['volume'], KL_MESSAGE);
-			}
-			
-			if (isset($notification['mute'])) {
-				$this->SetValueBoolean('Mute', $notification['mute'] === true);
-				$this->LogMessage("Mute aktualisiert: " . ($notification['mute'] ? 'true' : 'false'), KL_MESSAGE);
-			}
-			
-			if (isset($notification['play_info_type'])) {
-				$this->SetValueString('Title', $notification['play_info_type'] ?? '');
-				$this->LogMessage("PlayInfo aktualisiert", KL_MESSAGE);
-			}
-			
-		} catch (Exception $e) {
-			$this->LogWarning("ProcessNotification fehlgeschlagen: " . $e->getMessage());
-		}
-	}
-
-	/**
 	 * Logging helper - Error messages
 	 */
 	protected function LogError($message)
@@ -997,54 +1034,5 @@ class IPSMusicCastDevice extends IPSModule
 	protected function LogWarning($message)
 	{
 		$this->LogMessage("[WARNING] $message", KL_WARNING);
-	}
-
-	/**
-	 * Liefert das Konfigurationsformular mit den vorhandenen Netzwerk-Interfaces
-	 * (IP-Adressen) als Auswahlliste.
-	 */
-	public function GetConfigurationForm()
-	{
-		$form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
-		$options = $this->GetNetworkInterfaceOptions();
-		
-		foreach ($form['elements'] as &$element) {
-			if (($element['name'] ?? '') === 'NetworkInterface') {
-				$element['options'] = $options;
-			}
-		}
-		unset($element);
-		
-		return json_encode($form);
-	}
-
-	/**
-	 * Baut die Auswahlliste "IP-Adresse (Name)" aus Sys_GetNetworkInfo()
-	 * Der Wert entspricht dem Index in der Liste von Sys_GetNetworkInfo().
-	 */
-	private function GetNetworkInterfaceOptions(): array
-	{
-		$options = [];
-		$networkInfo = Sys_GetNetworkInfo();
-		
-		if (is_array($networkInfo)) {
-			foreach ($networkInfo as $index => $interface) {
-				$ip = $interface['IP'] ?? '';
-				if ($ip === '') {
-					continue;
-				}
-				$name = $interface['Description'] ?? ($interface['Name'] ?? ($interface['Interface'] ?? ('Interface ' . $index)));
-				$options[] = [
-					'caption' => "$ip ($name)",
-					'value' => (int)$index
-				];
-			}
-		}
-		
-		if (empty($options)) {
-			$options[] = ['caption' => 'Interface 0', 'value' => 0];
-		}
-		
-		return $options;
 	}
 }

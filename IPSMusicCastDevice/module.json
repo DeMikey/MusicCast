@@ -6,8 +6,8 @@
   "aliases": [
     "MusicCast"
   ],
-	"parentRequirements": ["{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"],
+	"parentRequirements": ["{D1A21138-9C67-4F56-97F9-A26B53ADCB53}"],
 	"childRequirements": [],
-	"implemented": ["{018EF6B5-AB94-40C6-AA53-46943E824ACF}"],
+	"implemented": ["{6FC7D3C4-3846-4C03-9F23-51F78DA5CD65}"],
   "prefix": "MUC"
 }

@@ -6,18 +6,23 @@ require_once __DIR__ . '/../libs/autoload.php';
 /**
  * MusicCast Gateway Modul
  * 
- * Erkennt Yamaha MusicCast Devices im Netzwerk (SSDP auf UDP 1900, Prüfung per HTTP)
- * und stellt die erfolgreich erkannten Geräte dem MusicCast Configurator zur Verfügung:
- * - Push: nach jeder Discovery werden die Geräte an die Kinder gesendet
- * - Pull: der Configurator kann die Liste per ForwardData abfragen
+ * Zentrale Netzwerk-Schnittstelle für alle MusicCast Module:
+ * - Erkennt Yamaha MusicCast Devices (SSDP auf UDP 1900, Prüfung per HTTP)
+ *   und stellt sie dem MusicCast Configurator zur Verfügung (Push und Pull)
+ * - Führt HTTP-Requests der MusicCast Device Instanzen aus (ForwardData 'Request')
+ * - Empfängt die UDP-Notifications der Geräte (Port 41100) über den UDP Socket
+ *   als Parent und leitet sie an die Device Instanzen weiter
  * - Manuelle IP-Eingabe als Fallback
- * - Bereitstellung von MusicCast Commands
  */
 class MusicCastGateway extends IPSModule
 {
-	// Daten-GUIDs für die Kommunikation mit dem MusicCast Configurator
+	// Daten-GUIDs für die Kommunikation mit Configurator und Devices
 	private const DATA_ID_TO_GATEWAY = '{D1A21138-9C67-4F56-97F9-A26B53ADCB53}';
 	private const DATA_ID_TO_CONFIGURATOR = '{23F47FCE-845E-409A-BDA7-81E031560A26}';
+	private const DATA_ID_TO_DEVICES = '{6FC7D3C4-3846-4C03-9F23-51F78DA5CD65}';
+	
+	// UDP Socket I/O, über den die Notifications der Geräte empfangen werden
+	private const UDP_SOCKET_MODULE_ID = '{82347F20-F541-41E1-AC5B-A636FD3AE2D8}';
 	
 	private const DISCOVERY_INTERVAL_MS = 60000;
 	
@@ -50,6 +55,9 @@ class MusicCastGateway extends IPSModule
 		$this->RegisterPropertyString('ManualDeviceIP', '');
 		$this->RegisterPropertyBoolean('UseManualIP', false);
 		
+		// Legt bei Bedarf automatisch den UDP Socket für die Notifications an
+		$this->ConnectParent(self::UDP_SOCKET_MODULE_ID);
+		
 		// Timer für regelmäßige Device-Erkennung (wird in ApplyChanges gestartet)
 		$this->RegisterTimer('DiscoverDevices', 0, 'MUGW_DiscoverDevices($_IPS[\'TARGET\']);');
 	}
@@ -74,6 +82,7 @@ class MusicCastGateway extends IPSModule
 			return;
 		}
 		
+		$this->ConfigureNotificationSocket();
 		$this->SetStatus(102);
 		
 		// Erste Discovery kurz nach dem Start, danach im regulären Intervall
@@ -81,21 +90,103 @@ class MusicCastGateway extends IPSModule
 	}
 
 	/**
-	 * Verarbeitet Anfragen des MusicCast Configurators
+	 * Stellt den UDP Socket (Parent) auf den Notification-Port und das gewählte Interface ein
+	 */
+	private function ConfigureNotificationSocket()
+	{
+		$parentId = IPS_GetInstance($this->InstanceID)['ConnectionID'];
+		if ($parentId === 0) {
+			$this->LogWarning('Kein UDP Socket als Parent verbunden, Notifications der Geräte werden nicht empfangen');
+			return;
+		}
+		
+		$port = $this->ReadPropertyInteger('NotificationPort');
+		$bindIp = $this->GetSelectedInterfaceIP();
+		
+		if (IPS_GetProperty($parentId, 'BindPort') !== $port
+			|| IPS_GetProperty($parentId, 'BindIP') !== $bindIp
+			|| !IPS_GetProperty($parentId, 'Open')) {
+			IPS_SetProperty($parentId, 'BindPort', $port);
+			IPS_SetProperty($parentId, 'BindIP', $bindIp);
+			IPS_SetProperty($parentId, 'Open', true);
+			IPS_ApplyChanges($parentId);
+		}
+	}
+
+	/**
+	 * IP-Adresse des gewählten Netzwerk-Interfaces, '0.0.0.0' wenn nicht ermittelbar
+	 */
+	private function GetSelectedInterfaceIP(): string
+	{
+		$networkInfo = Sys_GetNetworkInfo();
+		$index = $this->ReadPropertyInteger('NetworkInterface');
+		$ip = is_array($networkInfo) ? ($networkInfo[$index]['IP'] ?? '') : '';
+		
+		return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? $ip : '0.0.0.0';
+	}
+
+	/**
+	 * Verarbeitet Anfragen von Configurator und Devices
 	 * 
-	 * @param string $JSONString Anfrage mit 'Command' ('GetDevices' oder 'Discover')
-	 * @return string JSON mit den erkannten Geräten
+	 * Commands: 'GetDevices', 'Discover' (Configurator),
+	 * 'Request' mit 'Host', 'Path' und optional 'Params' (Device)
+	 * 
+	 * @param string $JSONString Anfrage
+	 * @return string JSON-Antwort
 	 */
 	public function ForwardData($JSONString)
 	{
 		$data = json_decode($JSONString, true);
 		$command = $data['Command'] ?? '';
 		
+		if ($command === 'Request') {
+			return $this->HandleDeviceRequest($data);
+		}
+		
 		if ($command === 'Discover') {
 			$this->RunDiscovery(false);
 		}
 		
 		return $this->GetDevicePayload();
+	}
+
+	/**
+	 * Empfängt die UDP-Notifications der Geräte vom UDP Socket und leitet sie an die Devices weiter
+	 */
+	public function ReceiveData($JSONString)
+	{
+		$data = json_decode($JSONString, true);
+		if (!isset($data['Buffer'])) {
+			return;
+		}
+		
+		$this->SendDataToChildren(json_encode([
+			'DataID' => self::DATA_ID_TO_DEVICES,
+			'Host' => $data['ClientIP'] ?? '',
+			'Buffer' => $data['Buffer']
+		]));
+	}
+
+	/**
+	 * Führt einen HTTP-Request einer Device Instanz an die MusicCast API aus
+	 * 
+	 * @param array $data 'Host' (IP), 'Path' (z.B. 'system/getDeviceInfo'), optional 'Params'
+	 * @return string JSON mit 'Success' und 'Data' (dekodierte Antwort des Geräts)
+	 */
+	private function HandleDeviceRequest(array $data): string
+	{
+		$host = $data['Host'] ?? '';
+		$path = $data['Path'] ?? '';
+		$params = is_array($data['Params'] ?? null) ? $data['Params'] : [];
+		
+		if (!filter_var($host, FILTER_VALIDATE_IP) || !preg_match('#^[A-Za-z0-9_/]+$#', $path)) {
+			return json_encode(['Success' => false, 'Data' => null]);
+		}
+		
+		// Jeder Request meldet das Gateway für die UDP-Notifications des Geräts an
+		$response = $this->YxcRequest($host, $this->ReadPropertyInteger('APIPort'), $path, $params, true);
+		
+		return json_encode(['Success' => $response !== null, 'Data' => $response]);
 	}
 
 	/**
@@ -290,14 +381,29 @@ class MusicCastGateway extends IPSModule
 	/**
 	 * Sendet einen GET-Request an die Yamaha Extended Control API
 	 * 
+	 * @param array $params Query-Parameter
+	 * @param bool $subscribe Meldet das Gateway für die UDP-Notifications des Geräts an
+	 *                        (Header X-AppName / X-AppPort, gilt für ca. 10 Minuten)
 	 * @return array|null Dekodierte JSON-Antwort oder null bei Fehler
 	 */
-	private function YxcRequest(string $ip, int $port, string $path): ?array
+	private function YxcRequest(string $ip, int $port, string $path, array $params = [], bool $subscribe = false): ?array
 	{
-		$ch = curl_init("http://$ip:$port/YamahaExtendedControl/v1/$path");
+		$url = "http://$ip:$port/YamahaExtendedControl/v1/$path";
+		if (!empty($params)) {
+			$url .= '?' . http_build_query($params);
+		}
+		
+		$ch = curl_init($url);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
 		curl_setopt($ch, CURLOPT_TIMEOUT, self::MUSICCAST_API_TIMEOUT);
+		
+		if ($subscribe) {
+			curl_setopt($ch, CURLOPT_HTTPHEADER, [
+				'X-AppName: MusicCast/1.0',
+				'X-AppPort: ' . $this->ReadPropertyInteger('NotificationPort')
+			]);
+		}
 		
 		$response = curl_exec($ch);
 		$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -325,7 +431,7 @@ class MusicCastGateway extends IPSModule
 	}
 
 	/**
-	 * Liefert die erkannten Devices samt den Verbindungs-Einstellungen für neue Device-Instanzen
+	 * Liefert die erkannten Devices
 	 * 
 	 * @return string JSON
 	 */
@@ -333,12 +439,7 @@ class MusicCastGateway extends IPSModule
 	{
 		$devices = json_decode($this->GetBuffer('Devices'), true);
 		
-		return json_encode([
-			'Devices' => is_array($devices) ? $devices : [],
-			'APIPort' => $this->ReadPropertyInteger('APIPort'),
-			'NotificationPort' => $this->ReadPropertyInteger('NotificationPort'),
-			'NetworkInterface' => $this->ReadPropertyInteger('NetworkInterface')
-		]);
+		return json_encode(['Devices' => is_array($devices) ? $devices : []]);
 	}
 
 	/**

@@ -96,10 +96,7 @@ class MusicCastConfigurator extends IPSModule
 					'configuration' => [
 						'DeviceID' => $device['uuid'],
 						'Host' => $device['ip'],
-						'Name' => $device['name'],
-						'Port' => $payload['APIPort'] ?? 80,
-						'NotificationPort' => $payload['NotificationPort'] ?? 41100,
-						'NetworkInterface' => $payload['NetworkInterface'] ?? 0
+						'Name' => $device['name']
 					]
 				]
 			];
@@ -119,7 +116,7 @@ class MusicCastConfigurator extends IPSModule
 	 * Fragt das Gateway nach den erkannten Geräten
 	 * 
 	 * @param string $command 'GetDevices' (Cache) oder 'Discover' (neue Suche)
-	 * @return array Payload mit 'Devices' und Verbindungs-Einstellungen
+	 * @return array Payload mit 'Devices'
 	 */
 	private function RequestPayload(string $command): array
 	{
