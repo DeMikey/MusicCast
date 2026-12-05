@@ -146,8 +146,11 @@ class MusicCastConfigurator extends IPSModule
 			// Tritt Multicast-Gruppe bei (239.255.255.250:1900)
 			// IP_ADD_MEMBERSHIP = 5 (definiert in php_net.h)
 			$mreq = inet_pton('239.255.255.250') . pack('N', 0); // 0 = any interface
-			if (!socket_set_option($socket, IPPROTO_IP, 5, $mreq)) { // 5 = IP_ADD_MEMBERSHIP
-				throw new Exception('Multicast-Beitritt fehlgeschlagen');
+			$setOptResult = @socket_set_option($socket, IPPROTO_IP, 5, $mreq); // 5 = IP_ADD_MEMBERSHIP
+			if ($setOptResult === false) {
+				$lastError = socket_last_error($socket);
+				$this->LogWarning("Warnung: Multicast-Join fehlgeschlagen (Fehler: $lastError), versuche trotzdem");
+				// Nicht fatal - versuche trotzdem
 			}
 			
 			// Sende SSDP M-SEARCH Anfrage
@@ -461,17 +464,24 @@ class MusicCastConfigurator extends IPSModule
 	 */
 	public function GetNetworkOptions(): array
 	{
+		error_log("DEBUG: GetNetworkOptions() aufgerufen!");
 		$options = [];
 		
 		try {
+			error_log("DEBUG: Rufe Sys_GetNetworkInfo() auf...");
 			$networkInfo = Sys_GetNetworkInfo();
+			error_log("DEBUG: Sys_GetNetworkInfo() returned: " . json_encode($networkInfo));
 			
 			if ($networkInfo && is_array($networkInfo)) {
+				error_log("DEBUG: NetworkInfo ist array mit " . count($networkInfo) . " Elementen");
 				$index = 0;
 				foreach ($networkInfo as $interface) {
+					error_log("DEBUG: Interface $index: " . json_encode($interface));
 					$ifName = isset($interface['Interface']) ? $interface['Interface'] : "Interface $index";
 					$ip = isset($interface['IP']) ? $interface['IP'] : '';
 					$status = isset($interface['Status']) ? $interface['Status'] : 'disconnected';
+					
+					error_log("DEBUG: Interface $index - Name: $ifName, IP: $ip, Status: $status");
 					
 					// Only show active, configured interfaces
 					if ($status !== 'disconnected' && !empty($ip)) {
@@ -480,16 +490,23 @@ class MusicCastConfigurator extends IPSModule
 							'caption' => $caption,
 							'value' => $index
 						];
+						error_log("DEBUG: Hinzugefügt: $caption");
 					}
 					$index++;
 				}
+			} else {
+				error_log("DEBUG: NetworkInfo ist null oder nicht array");
 			}
 		} catch (Exception $e) {
+			error_log("DEBUG: Exception: " . $e->getMessage());
 			$this->LogWarning("GetNetworkOptions fehlgeschlagen: " . $e->getMessage());
 		}
 		
+		error_log("DEBUG: Optionen vor Fallback: " . count($options));
+		
 		// Fallback: return at least some options
 		if (empty($options)) {
+			error_log("DEBUG: Nutze Fallback");
 			$options = [
 				['caption' => 'Interface 0', 'value' => 0],
 				['caption' => 'Interface 1', 'value' => 1],
@@ -498,6 +515,7 @@ class MusicCastConfigurator extends IPSModule
 			];
 		}
 		
+		error_log("DEBUG: Rückgabe " . count($options) . " Optionen: " . json_encode($options));
 		return $options;
 	}
 
