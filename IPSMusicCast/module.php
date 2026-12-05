@@ -95,7 +95,7 @@ class IPSMusicCast extends IPSModule
 		IPS_SetProperty($udpSocketId, "Open", true);
 		IPS_ApplyChanges($udpSocketId);
 
-		$this->LogMessage("UDP Socket configured: " . $this->ReadPropertyString('UDPHost'));
+		$this->LogMessage("UDP Socket configured: " . $this->ReadPropertyString('UDPHost'), KL_MESSAGE);
 	}
 
 	/**
@@ -121,7 +121,7 @@ class IPSMusicCast extends IPSModule
 			IPS_SetVariableProfileValues($profileName, 0, 1, 1);
 			IPS_SetVariableProfileAssociation($profileName, 0, "Unmute", "Speaker", -1);
 			IPS_SetVariableProfileAssociation($profileName, 1, "Mute", "Speaker", -1);
-			$this->LogMessage("Profile created: $profileName");
+			$this->LogMessage("Profile created: $profileName", KL_MESSAGE);
 		}
 	}
 
@@ -136,7 +136,7 @@ class IPSMusicCast extends IPSModule
 			IPS_SetVariableProfileValues($profileName, 0, 60, 1);
 			IPS_SetVariableProfileIcon($profileName, "Intensity");
 			IPS_SetVariableProfileText($profileName, "", "%");
-			$this->LogMessage("Profile created: $profileName");
+			$this->LogMessage("Profile created: $profileName", KL_MESSAGE);
 		}
 	}
 
@@ -151,7 +151,7 @@ class IPSMusicCast extends IPSModule
 			IPS_SetVariableProfileAssociation($profileName, 201, "stop", "Speaker", -1);
 			IPS_SetVariableProfileAssociation($profileName, 202, "play", "Speaker", -1);
 			IPS_SetVariableProfileAssociation($profileName, 203, "pause", "Speaker", -1);
-			$this->LogMessage("Profile created: $profileName");
+			$this->LogMessage("Profile created: $profileName", KL_MESSAGE);
 		}
 	}
 
@@ -165,7 +165,7 @@ class IPSMusicCast extends IPSModule
 			IPS_CreateVariableProfile($profileName, 1);
 			IPS_SetVariableProfileValues($profileName, 0, 1, 0);
 			IPS_SetVariableProfileAssociation($profileName, 1, "previous", "", -1);
-			$this->LogMessage("Profile created: $profileName");
+			$this->LogMessage("Profile created: $profileName", KL_MESSAGE);
 		}
 	}
 
@@ -179,7 +179,7 @@ class IPSMusicCast extends IPSModule
 			IPS_CreateVariableProfile($profileName, 1);
 			IPS_SetVariableProfileValues($profileName, 0, 1, 0);
 			IPS_SetVariableProfileAssociation($profileName, 1, "next", "", -1);
-			$this->LogMessage("Profile created: $profileName");
+			$this->LogMessage("Profile created: $profileName", KL_MESSAGE);
 		}
 	}
 
@@ -193,7 +193,7 @@ class IPSMusicCast extends IPSModule
 		foreach ($profiles as $profileName) {
 			if (IPS_VariableProfileExists($profileName)) {
 				IPS_DeleteVariableProfile($profileName);
-				$this->LogMessage("Profile deleted: $profileName");
+				$this->LogMessage("Profile deleted: $profileName", KL_MESSAGE);
 			}
 		}
 	}
@@ -204,7 +204,7 @@ class IPSMusicCast extends IPSModule
 	public function GetMCSpeakers()
 	{
 		try {
-			$this->LogMessage("Starting device discovery...");
+			$this->LogMessage("Starting device discovery...", KL_MESSAGE);
 			
 			// Clear cache
 			$this->ClearTempCache();
@@ -218,7 +218,7 @@ class IPSMusicCast extends IPSModule
 			// Create instances for new devices
 			$createdCount = $this->CreateDeviceInstances($discoveredDevices, $existingDeviceIds);
 			
-			$this->LogMessage("Device discovery complete: $createdCount new devices");
+			$this->LogMessage("Device discovery complete: $createdCount new devices", KL_MESSAGE);
 			$this->SetStatus(102);
 			
 			// Output to user (IPS format)
@@ -237,7 +237,7 @@ class IPSMusicCast extends IPSModule
 		$devices = [];
 		
 		try {
-			$this->LogMessage("Scanning network interface: " . $this->ReadPropertyInteger('NetworkInterface'));
+			$this->LogMessage("Scanning network interface: " . $this->ReadPropertyInteger('NetworkInterface'), KL_MESSAGE);
 			
 			// Placeholder for actual device discovery
 			// In production, this would scan the network via SSDP or mDNS
@@ -268,7 +268,7 @@ class IPSMusicCast extends IPSModule
 				}
 			}
 			
-			$this->LogMessage("Found " . count($existingIds) . " existing devices");
+			$this->LogMessage("Found " . count($existingIds) . " existing devices", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogWarning("Failed to get existing devices: " . $e->getMessage());
 		}
@@ -297,7 +297,7 @@ class IPSMusicCast extends IPSModule
 				
 				// Check if device already exists
 				if (in_array($deviceId, $existingIds)) {
-					$this->LogMessage("Device already exists: $deviceName (skipped)");
+					$this->LogMessage("Device already exists: $deviceName (skipped)", KL_MESSAGE);
 					continue;
 				}
 				
@@ -310,7 +310,7 @@ class IPSMusicCast extends IPSModule
 				IPS_SetProperty($instanceId, "Coordinator", $device['coordinator'] ?? false);
 				IPS_ApplyChanges($instanceId);
 				
-				$this->LogMessage("Created device instance: $deviceName (IP: $deviceIp)");
+				$this->LogMessage("Created device instance: $deviceName (IP: $deviceIp)", KL_MESSAGE);
 				$createdCount++;
 			} catch (Exception $e) {
 				$this->LogWarning("Failed to create device instance: " . $e->getMessage());
@@ -329,7 +329,7 @@ class IPSMusicCast extends IPSModule
 			$tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . self::TEMP_CACHE_PATH;
 			if (is_dir($tempPath)) {
 				$this->DeleteFilesRecursive($tempPath, 0);
-				$this->LogMessage("Cache cleared: $tempPath");
+				$this->LogMessage("Cache cleared: $tempPath", KL_MESSAGE);
 			}
 		} catch (Exception $e) {
 			$this->LogWarning("Failed to clear cache: " . $e->getMessage());
@@ -383,7 +383,7 @@ class IPSMusicCast extends IPSModule
 	 */
 	protected function LogError($message)
 	{
-		$this->LogMessage("[ERROR] $message");
+		$this->LogMessage("[ERROR] $message", KL_ERROR);
 	}
 
 	/**
@@ -391,14 +391,6 @@ class IPSMusicCast extends IPSModule
 	 */
 	protected function LogWarning($message)
 	{
-		$this->LogMessage("[WARNING] $message");
-	}
-
-	/**
-	 * Logging helper - Info messages
-	 */
-	protected function LogMessage($message)
-	{
-		IPS_LogMessage("MUC-Core", $message);
+		$this->LogMessage("[WARNING] $message", KL_WARNING);
 	}
 }

@@ -95,7 +95,7 @@ class MusicCastConfigurator extends IPSModule
 			}
 			
 			$this->SetStatus(102);
-			$this->LogMessage(count($devices) . ' MusicCast Device(s) gefunden');
+			$this->LogMessage(count($devices) . ' MusicCast Device(s) gefunden', KL_MESSAGE);
 			
 			// Speichere Devices für UI
 			$this->UpdateConfiguratorValues($devices);
@@ -266,7 +266,7 @@ class MusicCastConfigurator extends IPSModule
 			}
 			
 			$data = json_decode($response, true);
-			$this->LogMessage("Command $command ausgeführt auf $ip");
+			$this->LogMessage("Command $command ausgeführt auf $ip", KL_MESSAGE);
 			
 			return $data ?? true;
 		} catch (Exception $e) {
@@ -322,9 +322,5 @@ class MusicCastConfigurator extends IPSModule
 	 * @param string $message Nachricht
 	 * @return void
 	 */
-	private function LogMessage(string $message)
-	{
-		IPS_LogMessage("MusicCast", "[INFO] " . $message);
-	}
 }
 ?>

@@ -77,7 +77,7 @@ class IPSMusicCast extends IPSModule
 			$musicCastNetworkObj->getSpeakers();
 
 			$this->SetStatus(102);
-			$this->LogMessage('Netzwerk-Scan abgeschlossen');
+			$this->LogMessage('Netzwerk-Scan abgeschlossen', KL_MESSAGE);
 
 			// Verfügbare Lautsprecher verarbeiten
 			$this->ProcessDiscoveredSpeakers($musicCastNetworkObj);
@@ -133,7 +133,7 @@ class IPSMusicCast extends IPSModule
 						$this->CreateSpeakerInstance($speakerName, $speakerId, $speakerIp, $isCoordinator);
 						$addedDevices++;
 					} else {
-						$this->LogMessage("Lautsprecher/Controller '$speakerName' existiert bereits. → übersprungen");
+						$this->LogMessage("Lautsprecher/Controller '$speakerName' existiert bereits. → übersprungen", KL_MESSAGE);
 					}
 				} catch (Exception $e) {
 					$this->LogError("Fehler bei der Verarbeitung von Lautsprecher $speakerIp: " . $e->getMessage());
@@ -168,7 +168,7 @@ class IPSMusicCast extends IPSModule
 			IPS_SetProperty($newInstance, "Coordinator", $isCoordinator);
 			IPS_ApplyChanges($newInstance);
 
-			$this->LogMessage("Neuer Lautsprecher/Controller hinzugefügt: $name (IP: $ip)");
+			$this->LogMessage("Neuer Lautsprecher/Controller hinzugefügt: $name (IP: $ip)", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogError("Fehler beim Erstellen der Instanz für '$name': " . $e->getMessage());
 			throw $e;
@@ -393,9 +393,5 @@ class IPSMusicCast extends IPSModule
 	 * @param string $message Nachricht
 	 * @return void
 	 */
-	private function LogMessage(string $message)
-	{
-		IPS_LogMessage("MusicCast", "[INFO] " . $message);
-	}
 }
 ?>

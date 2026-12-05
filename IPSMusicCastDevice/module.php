@@ -233,17 +233,17 @@ class IPSMusicCastDevice extends IPSModule
 	private function ProcessMainSection($mainData)
 	{
 		if (property_exists($mainData, 'mute')) {
-			$this->LogMessage('Mute: ' . ($mainData->mute ? 'true' : 'false'));
+			$this->LogMessage('Mute: ' . ($mainData->mute ? 'true' : 'false'), KL_MESSAGE);
 			$this->SetValue("Mute", $mainData->mute);
 		}
 
 		if (property_exists($mainData, 'volume')) {
-			$this->LogMessage("Volume: {$mainData->volume}");
+			$this->LogMessage("Volume: {$mainData->volume}", KL_MESSAGE);
 			$this->SetValue("Volume", $mainData->volume);
 		}
 
 		if (property_exists($mainData, 'input')) {
-			$this->LogMessage("Input: {$mainData->input}");
+			$this->LogMessage("Input: {$mainData->input}", KL_MESSAGE);
 			$this->UpdateInputVariable($mainData->input);
 		}
 
@@ -291,7 +291,7 @@ class IPSMusicCastDevice extends IPSModule
 	private function UpdatePowerVariable($powerState)
 	{
 		$isPowerOn = ($powerState === 'on');
-		$this->LogMessage("Power: " . ($isPowerOn ? 'on' : 'off'));
+		$this->LogMessage("Power: " . ($isPowerOn ? 'on' : 'off'), KL_MESSAGE);
 		$this->SetValue('Power', $isPowerOn);
 		
 		if ($this->ReadPropertyBoolean('Coordinator')) {
@@ -324,7 +324,7 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		if (property_exists($presetControl, 'num')) {
 			$favoriteNum = $presetControl->num - 1; // Convert to 0-based index
-			$this->LogMessage("Favorite selected: $presetControl->num");
+			$this->LogMessage("Favorite selected: $presetControl->num", KL_MESSAGE);
 			$this->SetValue("Favorite", $favoriteNum);
 		}
 	}
@@ -420,11 +420,11 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		try {
 			if ($powerOn) {
-				$this->LogMessage("Powering ON");
+				$this->LogMessage("Powering ON", KL_MESSAGE);
 				// Power on logic
 				$this->subscribeDevice();
 			} else {
-				$this->LogMessage("Powering OFF");
+				$this->LogMessage("Powering OFF", KL_MESSAGE);
 				// Power off logic
 			}
 			$this->SetValue('Power', $powerOn);
@@ -438,7 +438,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function SetMute($mute)
 	{
-		$this->LogMessage("Mute: " . ($mute ? "true" : "false"));
+		$this->LogMessage("Mute: " . ($mute ? "true" : "false"), KL_MESSAGE);
 		$this->SetValue('Mute', $mute);
 	}
 
@@ -450,7 +450,7 @@ class IPSMusicCastDevice extends IPSModule
 		if ($volume < 0 || $volume > 100) {
 			throw new Exception("Invalid volume: $volume");
 		}
-		$this->LogMessage("Volume: $volume");
+		$this->LogMessage("Volume: $volume", KL_MESSAGE);
 		$this->SetValue('Volume', $volume);
 	}
 
@@ -459,7 +459,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function SetPlaybackState($state)
 	{
-		$this->LogMessage("Playback State: $state");
+		$this->LogMessage("Playback State: $state", KL_MESSAGE);
 		$this->SetValue('State', $state);
 	}
 
@@ -471,7 +471,7 @@ class IPSMusicCastDevice extends IPSModule
 		try {
 			$inputId = $this->GetIDForIdent('Input');
 			$inputName = $this->GetVariableValueName($inputId, $inputValue);
-			$this->LogMessage("Input changed to: $inputName");
+			$this->LogMessage("Input changed to: $inputName", KL_MESSAGE);
 			$this->SetValue('Input', $inputValue);
 		} catch (Exception $e) {
 			throw new Exception("SetInput failed: " . $e->getMessage());
@@ -483,7 +483,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function PlayPrevious()
 	{
-		$this->LogMessage("Playing previous track");
+		$this->LogMessage("Playing previous track", KL_MESSAGE);
 		$this->SetValue('Previous', 1);
 	}
 
@@ -492,7 +492,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function PlayNext()
 	{
-		$this->LogMessage("Playing next track");
+		$this->LogMessage("Playing next track", KL_MESSAGE);
 		$this->SetValue('Next', 1);
 	}
 
@@ -502,7 +502,7 @@ class IPSMusicCastDevice extends IPSModule
 	private function ToggleShuffle()
 	{
 		$current = $this->GetValue('Shuffle');
-		$this->LogMessage("Shuffle: " . (!$current ? "on" : "off"));
+		$this->LogMessage("Shuffle: " . (!$current ? "on" : "off"), KL_MESSAGE);
 		$this->SetValue('Shuffle', !$current);
 	}
 
@@ -512,7 +512,7 @@ class IPSMusicCastDevice extends IPSModule
 	private function ToggleRepeat()
 	{
 		$current = $this->GetValue('Repeat');
-		$this->LogMessage("Repeat: " . (!$current ? "on" : "off"));
+		$this->LogMessage("Repeat: " . (!$current ? "on" : "off"), KL_MESSAGE);
 		$this->SetValue('Repeat', !$current);
 	}
 
@@ -521,7 +521,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function PlayFavorite($favoriteIndex)
 	{
-		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1));
+		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1), KL_MESSAGE);
 		$this->SetValue('Favorite', $favoriteIndex);
 	}
 
@@ -532,7 +532,7 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		try {
 			$this->updateSpeakerIP();
-			$this->LogMessage("Device subscription renewed for: " . $this->ReadPropertyString('Host'));
+			$this->LogMessage("Device subscription renewed for: " . $this->ReadPropertyString('Host'), KL_MESSAGE);
 			$this->SetTimerInterval('subscribeDevicesTimer', self::SUBSCRIPTION_INTERVAL);
 		} catch (Exception $e) {
 			$this->LogWarning("Subscribe failed: " . $e->getMessage());
@@ -555,7 +555,7 @@ class IPSMusicCastDevice extends IPSModule
 				return;
 			}
 
-			$this->LogMessage("Device IP is valid: $currentIP");
+			$this->LogMessage("Device IP is valid: $currentIP", KL_MESSAGE);
 			$this->SetStatus(102);
 		} catch (Exception $e) {
 			$this->LogError("updateSpeakerIP failed: " . $e->getMessage());
@@ -609,7 +609,7 @@ class IPSMusicCastDevice extends IPSModule
 		}
 
 		try {
-			$this->LogMessage("Play info updated");
+			$this->LogMessage("Play info updated", KL_MESSAGE);
 			// Update track metadata
 			$this->SetValue("Title", "Playing...");
 			$this->SetValue("Artist", "");
@@ -625,7 +625,7 @@ class IPSMusicCastDevice extends IPSModule
 	public function signalInfoUpdated()
 	{
 		try {
-			$this->LogMessage("Signal info updated");
+			$this->LogMessage("Signal info updated", KL_MESSAGE);
 			
 			if ($this->ReadPropertyBoolean('Coordinator')) {
 				$this->UpdateCoordinatorInfo();
@@ -642,7 +642,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function UpdateCoordinatorInfo()
 	{
-		$this->LogMessage("Updating coordinator info");
+		$this->LogMessage("Updating coordinator info", KL_MESSAGE);
 		// Update state, group name, etc
 	}
 
@@ -651,7 +651,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	private function UpdateSlaveInfo()
 	{
-		$this->LogMessage("Updating slave info");
+		$this->LogMessage("Updating slave info", KL_MESSAGE);
 		// Update group name only
 	}
 
@@ -662,7 +662,7 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		try {
 			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
-			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"));
+			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"), KL_MESSAGE);
 			
 			$this->SetChildVariablesHidden(!$isCoordinator);
 		} catch (Exception $e) {
@@ -719,7 +719,7 @@ class IPSMusicCastDevice extends IPSModule
 				
 				$inputId = $this->GetIDForIdent('Input');
 				IPS_SetVariableCustomProfile($inputId, $profileName);
-				$this->LogMessage("Input profile created: $profileName");
+				$this->LogMessage("Input profile created: $profileName", KL_MESSAGE);
 			}
 		} catch (Exception $e) {
 			$this->LogWarning("CreateInputProfile failed: " . $e->getMessage());
@@ -745,7 +745,7 @@ class IPSMusicCastDevice extends IPSModule
 				
 				$favoriteId = $this->GetIDForIdent('Favorite');
 				IPS_SetVariableCustomProfile($favoriteId, $profileName);
-				$this->LogMessage("Favorite profile created: $profileName");
+				$this->LogMessage("Favorite profile created: $profileName", KL_MESSAGE);
 			}
 		} catch (Exception $e) {
 			$this->LogWarning("CreateFavoriteProfile failed: " . $e->getMessage());
@@ -828,7 +828,7 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	protected function LogError($message)
 	{
-		$this->LogMessage("[ERROR] $message");
+		$this->LogMessage("[ERROR] $message", KL_ERROR);
 	}
 
 	/**
@@ -836,15 +836,10 @@ class IPSMusicCastDevice extends IPSModule
 	 */
 	protected function LogWarning($message)
 	{
-		$this->LogMessage("[WARNING] $message");
+		$this->LogMessage("[WARNING] $message", KL_WARNING);
 	}
 
 	/**
 	 * Logging helper - Info messages
 	 */
-	protected function LogMessage($message)
-	{
-		$deviceName = $this->ReadPropertyString('Name') ?: 'Unknown';
-		IPS_LogMessage("MUC-Device [$deviceName]", $message);
-	}
 }
