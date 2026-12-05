@@ -125,23 +125,28 @@ class MusicCastConfigurator extends IPSModule
 		try {
 			$discoveryPort = $this->ReadPropertyInteger('DiscoveryPort');
 			$discoveryTimeout = $this->ReadPropertyInteger('DiscoveryTimeout');
+			$networkInterface = $this->ReadPropertyInteger('NetworkInterface');
 			
-			$this->LogMessage("Starte Multicast Discovery auf Port $discoveryPort mit Timeout ${discoveryTimeout}s", KL_MESSAGE);
+			$this->LogMessage("=== DISCOVERY START ===", KL_MESSAGE);
+			$this->LogMessage("Port: $discoveryPort, Timeout: ${discoveryTimeout}s, Interface: $networkInterface", KL_MESSAGE);
 			
 			// Erstelle UDP Socket für Multicast
 			$socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
 			if (!$socket) {
 				throw new Exception('Socket konnte nicht erstellt werden');
 			}
+			$this->LogMessage("Socket erstellt", KL_MESSAGE);
 			
 			// Socket-Optionen setzen
 			socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
 			socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => $discoveryTimeout, 'usec' => 0]);
+			$this->LogMessage("Socket Optionen gesetzt", KL_MESSAGE);
 			
 			// Binde Socket an Multicast-Adresse
 			if (!socket_bind($socket, '0.0.0.0', $discoveryPort)) {
 				throw new Exception('Socket binding fehlgeschlagen');
 			}
+			$this->LogMessage("Socket an Port $discoveryPort gebunden", KL_MESSAGE);
 			
 			// Tritt Multicast-Gruppe bei (239.255.255.250:1900)
 			// IP_ADD_MEMBERSHIP = 5 (definiert in php_net.h)
@@ -149,8 +154,9 @@ class MusicCastConfigurator extends IPSModule
 			$setOptResult = @socket_set_option($socket, IPPROTO_IP, 5, $mreq); // 5 = IP_ADD_MEMBERSHIP
 			if ($setOptResult === false) {
 				$lastError = socket_last_error($socket);
-				$this->LogWarning("Warnung: Multicast-Join fehlgeschlagen (Fehler: $lastError), versuche trotzdem");
-				// Nicht fatal - versuche trotzdem
+				$this->LogWarning("Multicast-Join fehlgeschlagen (Fehler: $lastError) - Antworten können nicht empfangen werden");
+			} else {
+				$this->LogMessage("Multicast-Gruppe beigetreten", KL_MESSAGE);
 			}
 			
 			// Sende SSDP M-SEARCH Anfrage
@@ -161,12 +167,20 @@ class MusicCastConfigurator extends IPSModule
 				. "ST: ssdp:all\r\n"
 				. "\r\n";
 			
-			$this->LogMessage('Sende SSDP M-SEARCH Anfrage', KL_MESSAGE);
-			socket_sendto($socket, $ssdpRequest, strlen($ssdpRequest), 0, '239.255.255.250', $discoveryPort);
+			$this->LogMessage("Sende SSDP M-SEARCH Request....", KL_MESSAGE);
+			$sendResult = socket_sendto($socket, $ssdpRequest, strlen($ssdpRequest), 0, '239.255.255.250', $discoveryPort);
+			if ($sendResult === false) {
+				$this->LogWarning("SSDP Request konnte nicht gesendet werden!");
+			} else {
+				$this->LogMessage("SSDP Request gesendet ($sendResult bytes)", KL_MESSAGE);
+			}
 			
 			// Sammle Antworten
 			$foundIPs = [];
 			$startTime = time();
+			$receivedCount = 0;
+			
+			$this->LogMessage("Warte auf Antworten für ${discoveryTimeout}s...", KL_MESSAGE);
 			
 			while ((time() - $startTime) < $discoveryTimeout) {
 				$buffer = '';
@@ -176,13 +190,17 @@ class MusicCastConfigurator extends IPSModule
 				$result = @socket_recvfrom($socket, $buffer, 1024, 0, $from, $port);
 				
 				if ($result === false) {
-					// Timeout erreicht
-					break;
+					// Timeout erreicht oder Fehler
+					continue;
 				}
+				
+				$receivedCount++;
+				$this->LogMessage("Antwort $receivedCount erhalten von $from:$port", KL_MESSAGE);
 				
 				// Extrahiere Location Header
 				if (preg_match('/LOCATION:\s*([^\r\n]+)/i', $buffer, $matches)) {
 					$location = trim($matches[1]);
+					$this->LogMessage("Location Header: $location", KL_MESSAGE);
 					
 					// Parse IP aus URL (z.B. http://192.168.1.100:5005/...)
 					if (preg_match('/http:\/\/([0-9.]+):/', $location, $ipMatch)) {
@@ -190,13 +208,14 @@ class MusicCastConfigurator extends IPSModule
 						
 						if (!isset($foundIPs[$ip])) {
 							$foundIPs[$ip] = true;
-							$this->LogMessage("Multicast Response von: $ip", KL_MESSAGE);
+							$this->LogMessage("Neue Geräte-IP gefunden: $ip", KL_MESSAGE);
 						}
 					}
 				}
 			}
 			
 			socket_close($socket);
+			$this->LogMessage("Socket geschlossen. Insgesamt $receivedCount Antworten erhalten.", KL_MESSAGE);
 			
 			// Hole Device-Informationen von gefundenen IPs
 			$apiPort = $this->ReadPropertyInteger('APIPort');
@@ -209,6 +228,8 @@ class MusicCastConfigurator extends IPSModule
 					$devices[] = $device;
 				}
 			}
+			
+			$this->LogMessage("=== DISCOVERY END: " . count($devices) . " Devices ===", KL_MESSAGE);
 			
 		} catch (Exception $e) {
 			$this->LogWarning('Multicast Discovery fehlgeschlagen: ' . $e->getMessage());
