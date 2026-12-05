@@ -1,5 +1,8 @@
 <?php
 
+// Include Composer autoloader for MusicCast API
+require_once __DIR__ . '/../libs/autoload.php';
+
 class IPSMusicCast extends IPSModule
 {
 	// Konstanten für UDP Socket Konfiguration
