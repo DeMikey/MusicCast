@@ -5,11 +5,10 @@
             "caption": "Netzwerk-Einstellungen"
         },
         {
-            "type": "NumberSpinner",
+            "type": "Select",
             "name": "NetworkInterface",
             "caption": "Netzwerk-Interface",
-            "minimum": 0,
-            "width": "150px"
+            "options": "?MUCFG_GetNetworkInterfaces"
         },
         {
             "type": "Label",

@@ -531,9 +531,15 @@ class IPSMusicCastDevice extends IPSModule
 	public function subscribeDevice()
 	{
 		try {
+			$this->LogMessage("=== Starting subscribeDevice ===", KL_MESSAGE);
+			$deviceName = $this->ReadPropertyString('Name');
+			$this->LogMessage("Subscribing to: $deviceName", KL_MESSAGE);
+			
 			$this->updateSpeakerIP();
+			
 			$this->LogMessage("Device subscription renewed for: " . $this->ReadPropertyString('Host'), KL_MESSAGE);
 			$this->SetTimerInterval('subscribeDevicesTimer', self::SUBSCRIPTION_INTERVAL);
+			$this->LogMessage("=== subscribeDevice completed ===", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogWarning("Subscribe failed: " . $e->getMessage());
 		}
@@ -545,18 +551,24 @@ class IPSMusicCastDevice extends IPSModule
 	public function updateSpeakerIP()
 	{
 		try {
+			$this->LogMessage("=== Starting updateSpeakerIP ===", KL_MESSAGE);
 			$this->ClearTempCache();
 			$currentIP = $this->ReadPropertyString('Host');
+			$deviceName = $this->ReadPropertyString('Name');
+			
+			$this->LogMessage("Device: $deviceName, IP: $currentIP", KL_MESSAGE);
 			
 			// Verify device is still reachable at current IP
+			$this->LogMessage("Attempting to reach device at: $currentIP:5005", KL_MESSAGE);
 			if (!$this->PingDevice($currentIP)) {
-				$this->LogWarning("Device unreachable at: $currentIP");
+				$this->LogWarning("Device unreachable at: $currentIP - Setting status to offline");
 				$this->SetStatus(104);
 				return;
 			}
 
 			$this->LogMessage("Device IP is valid: $currentIP", KL_MESSAGE);
 			$this->SetStatus(102);
+			$this->LogMessage("=== updateSpeakerIP completed successfully ===", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogError("updateSpeakerIP failed: " . $e->getMessage());
 			$this->SetStatus(104);
@@ -570,16 +582,44 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		try {
 			$url = "http://$ip:5005/YamahaExtendedControl/v1/system/getSystemInformation";
+			
+			$this->LogMessage("Pinging device at: $ip", KL_MESSAGE);
+			
 			$ch = curl_init();
 			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+			curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
 			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+			curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+			
 			$response = curl_exec($ch);
 			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+			$curlError = curl_error($ch);
+			$curlErrNo = curl_errno($ch);
 			curl_close($ch);
 			
-			return ($httpCode === 200);
+			$this->LogMessage("Ping result: HTTP $httpCode, cURL error: $curlErrNo ($curlError)", KL_MESSAGE);
+			
+			// Accept 200 OK and other success codes (some devices may return 201, 204)
+			if ($httpCode >= 200 && $httpCode < 300) {
+				$this->LogMessage("Device is reachable! Response code: $httpCode", KL_MESSAGE);
+				return true;
+			}
+			
+			if ($curlErrNo !== 0) {
+				$this->LogWarning("cURL error $curlErrNo: $curlError");
+				return false;
+			}
+			
+			// If we got a response but non-2xx code, it might still be reachable
+			if (!empty($response)) {
+				$this->LogMessage("Device responded with code $httpCode (might still be OK)", KL_MESSAGE);
+				return true;
+			}
+			
+			return false;
 		} catch (Exception $e) {
+			$this->LogError("PingDevice exception: " . $e->getMessage());
 			return false;
 		}
 	}
@@ -840,6 +880,59 @@ class IPSMusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Logging helper - Info messages
+	 * Get available network interfaces
+	 * Returns options for form field
 	 */
+	public function GetNetworkInterfaces(): array
+	{
+		$interfaces = [];
+		
+		try {
+			// Try to get network interfaces from system
+			$ifconfig = shell_exec('ip addr show 2>/dev/null || ifconfig 2>/dev/null');
+			
+			if ($ifconfig) {
+				$lines = explode("\n", $ifconfig);
+				$index = 0;
+				
+				foreach ($lines as $line) {
+					// Look for interface names (lines starting with number or "eth", "wlan", etc)
+					if (preg_match('/^(\d+):\s+([a-zA-Z0-9]+)/', $line, $matches)) {
+						$ifName = $matches[2];
+						
+						// Extract IP from inet line
+						$ip = "unknown";
+						foreach ($lines as $checkLine) {
+							if (strpos($checkLine, "inet ") !== false && strpos($checkLine, $ifName) === false) {
+								if (preg_match('/inet\s+([0-9.]+)/', $checkLine, $ipMatch)) {
+									$ip = $ipMatch[1];
+									break;
+								}
+							}
+						}
+						
+						$interfaces[] = [
+							'caption' => "$ifName ($ip)",
+							'value' => $index
+						];
+						$index++;
+					}
+				}
+			}
+			
+			// Fallback: provide default options if interface detection fails
+			if (empty($interfaces)) {
+				$interfaces = [
+					['caption' => 'Interface 0 (default)', 'value' => 0],
+					['caption' => 'Interface 1', 'value' => 1],
+					['caption' => 'Interface 2', 'value' => 2],
+					['caption' => 'Interface 3', 'value' => 3]
+				];
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to get network interfaces: " . $e->getMessage());
+		}
+		
+		return $interfaces;
+	}
 }

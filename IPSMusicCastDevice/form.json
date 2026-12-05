@@ -20,11 +20,10 @@
             "required": true
         },
         {
-            "type": "NumberSpinner",
+            "type": "Select",
             "name": "NetworkInterface",
             "caption": "Network Interface",
-            "minimum": 0,
-            "maximum": 10
+            "options": "?MUC_GetNetworkInterfaces"
         },
         {
             "type": "ValidationTextBox",

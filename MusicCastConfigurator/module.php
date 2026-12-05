@@ -320,10 +320,60 @@ class MusicCastConfigurator extends IPSModule
 	}
 
 	/**
-	 * Protokolliert eine Info-Nachricht
-	 * 
-	 * @param string $message Nachricht
-	 * @return void
+	 * Get available network interfaces
+	 * Returns options for form field
 	 */
+	public function GetNetworkInterfaces(): array
+	{
+		$interfaces = [];
+		
+		try {
+			// Try to get network interfaces from system
+			$ifconfig = shell_exec('ip addr show 2>/dev/null || ifconfig 2>/dev/null');
+			
+			if ($ifconfig) {
+				$lines = explode("\n", $ifconfig);
+				$index = 0;
+				
+				foreach ($lines as $line) {
+					// Look for interface names (lines starting with number or "eth", "wlan", etc)
+					if (preg_match('/^(\d+):\s+([a-zA-Z0-9]+)/', $line, $matches)) {
+						$ifName = $matches[2];
+						
+						// Extract IP from inet line
+						$ip = "unknown";
+						foreach ($lines as $checkLine) {
+							if (strpos($checkLine, "inet ") !== false && strpos($checkLine, $ifName) === false) {
+								if (preg_match('/inet\s+([0-9.]+)/', $checkLine, $ipMatch)) {
+									$ip = $ipMatch[1];
+									break;
+								}
+							}
+						}
+						
+						$interfaces[] = [
+							'caption' => "$ifName ($ip)",
+							'value' => $index
+						];
+						$index++;
+					}
+				}
+			}
+			
+			// Fallback: provide default options if interface detection fails
+			if (empty($interfaces)) {
+				$interfaces = [
+					['caption' => 'Interface 0 (default)', 'value' => 0],
+					['caption' => 'Interface 1', 'value' => 1],
+					['caption' => 'Interface 2', 'value' => 2],
+					['caption' => 'Interface 3', 'value' => 3]
+				];
+			}
+		} catch (Exception $e) {
+			$this->LogWarning("Failed to get network interfaces: " . $e->getMessage());
+		}
+		
+		return $interfaces;
+	}
 }
 ?>
