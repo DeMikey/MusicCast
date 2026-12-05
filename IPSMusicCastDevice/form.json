@@ -39,7 +39,14 @@
             "type": "Select",
             "name": "NetworkInterface",
             "caption": "Network Interface",
-            "options": "MUC_GetNetworkInterfaces"
+            "options": [
+                { "caption": "Interface 0", "value": 0 },
+                { "caption": "Interface 1", "value": 1 },
+                { "caption": "Interface 2", "value": 2 },
+                { "caption": "Interface 3", "value": 3 },
+                { "caption": "Interface 4", "value": 4 },
+                { "caption": "Interface 5", "value": 5 }
+            ]
         },
         {
             "type": "ValidationTextBox",
