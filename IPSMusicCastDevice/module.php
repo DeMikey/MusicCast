@@ -184,13 +184,35 @@ class IPSMusicCastDevice extends IPSModule
 		
 		try {
 			$this->ValidateProperties();
-			$this->ConnectParent(self::GATEWAY_MODULE_ID);
+			$this->EnsureGatewayParent();
 			$this->SetInitialValues();
 			$this->SetStatus(102);
 		} catch (Exception $e) {
 			$this->LogError('ApplyChanges() failed: ' . $e->getMessage());
 			$this->SetStatus(201);
 		}
+	}
+
+	/**
+	 * Connect to a MusicCast Gateway; an incompatible parent from an older
+	 * version (e.g. a UDP Socket) is disconnected first
+	 */
+	private function EnsureGatewayParent()
+	{
+		$parentId = IPS_GetInstance($this->InstanceID)['ConnectionID'];
+		
+		if ($parentId > 0 && !$this->IsGateway($parentId)) {
+			$this->LogWarning("Parent $parentId is not a MusicCast Gateway, reconnecting");
+			IPS_DisconnectInstance($this->InstanceID);
+		}
+		
+		$this->ConnectParent(self::GATEWAY_MODULE_ID);
+	}
+
+	private function IsGateway(int $instanceId): bool
+	{
+		return IPS_InstanceExists($instanceId)
+			&& IPS_GetInstance($instanceId)['ModuleInfo']['ModuleID'] === self::GATEWAY_MODULE_ID;
 	}
 
 	/**
@@ -673,6 +695,11 @@ class IPSMusicCastDevice extends IPSModule
 	{
 		if (!$this->HasActiveParent()) {
 			$this->LogWarning("No active MusicCast Gateway connected");
+			return null;
+		}
+		
+		if (!$this->IsGateway(IPS_GetInstance($this->InstanceID)['ConnectionID'])) {
+			$this->LogWarning("The connected parent is not a MusicCast Gateway, please reconnect the device");
 			return null;
 		}
 		

@@ -1,10 +1,10 @@
 {
   "id": "{332C2875-7503-4054-95BE-250081AF03DF}",
-  "name": "IPSMusicCastDevice",
+  "name": "MusicCast Device",
   "type": 3,
   "vendor": "Yamaha",
   "aliases": [
-    "MusicCast"
+    "MusicCast Device"
   ],
 	"parentRequirements": ["{D1A21138-9C67-4F56-97F9-A26B53ADCB53}"],
 	"childRequirements": [],

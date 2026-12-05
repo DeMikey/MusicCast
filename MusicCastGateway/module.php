@@ -90,7 +90,8 @@ class MusicCastGateway extends IPSModule
 	}
 
 	/**
-	 * Stellt den UDP Socket (Parent) auf den Notification-Port und das gewählte Interface ein
+	 * Stellt den UDP Socket (Parent) als reinen Listener ein: Notification-Port,
+	 * gewähltes Interface. Gesendet wird nicht über den Socket, sondern per HTTP.
 	 */
 	private function ConfigureNotificationSocket()
 	{
@@ -100,14 +101,20 @@ class MusicCastGateway extends IPSModule
 			return;
 		}
 		
+		if (IPS_GetName($parentId) === 'UDP Socket') {
+			IPS_SetName($parentId, 'MusicCast UDP Notifications');
+		}
+		
 		$port = $this->ReadPropertyInteger('NotificationPort');
 		$bindIp = $this->GetSelectedInterfaceIP();
 		
 		if (IPS_GetProperty($parentId, 'BindPort') !== $port
 			|| IPS_GetProperty($parentId, 'BindIP') !== $bindIp
+			|| !IPS_GetProperty($parentId, 'EnableReuseAddress')
 			|| !IPS_GetProperty($parentId, 'Open')) {
 			IPS_SetProperty($parentId, 'BindPort', $port);
 			IPS_SetProperty($parentId, 'BindIP', $bindIp);
+			IPS_SetProperty($parentId, 'EnableReuseAddress', true);
 			IPS_SetProperty($parentId, 'Open', true);
 			IPS_ApplyChanges($parentId);
 		}
