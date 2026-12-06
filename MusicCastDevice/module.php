@@ -511,7 +511,7 @@ class MusicCastDevice extends IPSModule
 	 */
 	private function PushVisualization()
 	{
-		$this->UpdateVisualizationValue($this->BuildVisualizationState());
+		$this->UpdateVisualizationValue(json_encode($this->BuildVisualizationState()));
 	}
 
 	/**

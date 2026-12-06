@@ -152,7 +152,7 @@
 	$('favorite').addEventListener('change', e => requestAction('Favorite', Number(e.target.value)));
 
 	function handleMessage(data) {
-		render(data);
+		render(typeof data === 'string' ? JSON.parse(data) : data);
 	}
 
 	render(initialState);
