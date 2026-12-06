@@ -7,6 +7,7 @@ Netzwerkanbindung gibt es jetzt ein zentrales Gateway.
 
 ### Neu
 
+- **HTML-Kachel** für MusicCast Device (Symcon HTML-SDK): Cover, Titel, Lautstärke, Eingang, Favoriten, Power, Wiedergabe und Stumm/Shuffle/Repeat.
 - **MusicCast Gateway** (aus dem früheren Configurator hervorgegangen): Discovery per SSDP, HTTP-Requests für die Devices, Empfang der UDP-Events über einen automatisch angelegten und vorkonfigurierten UDP Socket.
 - **MusicCast Configurator** als echter Instanz-Konfigurator: zeigt die vom Gateway gefundenen Geräte und legt Device-Instanzen an.
 - **Steuerung im Device** über die Yamaha Extended Control API: Power, Mute, Volume, Wiedergabe, Previous/Next, Input, Favoriten, Shuffle, Repeat.
@@ -39,6 +40,8 @@ Netzwerkanbindung gibt es jetzt ein zentrales Gateway.
 - Multicast-Join (Fehler 22) mit `MCAST_JOIN_GROUP`.
 - `RequestAction` im Device warf bei jeder Aktion einen Fehler.
 - Profile `MUC_State`, `MUC_Mute`, `MUC_Previous`, `MUC_Next` und `MUC_Volume` wurden nie angelegt.
+- Wiedergabe-Variablen (GroupName, State, Shuffle, Repeat, Favorite, Title, Artist, Album, Cover) wurden nur aktualisiert, wenn das Device als Koordinator eingerichtet war.
+- Favorit zeigte nur "Favorit 1 - 40". Die Auswahl listet jetzt die Favoriten des Geräts (`netusb/getPresetInfo`).
 
 ### Hinweis zum Umstieg
 

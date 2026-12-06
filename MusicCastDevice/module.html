@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<style>
+	body {
+		margin: 0;
+		font-family: sans-serif;
+		font-size: var(--font-size, 14px);
+		color: var(--content-color, #222);
+		background: var(--card-color, #fff);
+	}
+	.card { padding: 12px; box-sizing: border-box; }
+	.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+	.header .name { font-weight: bold; font-size: 1.1em; }
+	button {
+		border: 1px solid #ccc;
+		background: transparent;
+		color: inherit;
+		border-radius: 6px;
+		padding: 6px 10px;
+		cursor: pointer;
+		font-size: 1em;
+	}
+	button.on { background: var(--accent-color, #1976d2); color: var(--on-accent-color, #fff); border-color: transparent; }
+	.media { display: flex; gap: 12px; align-items: center; }
+	#cover { width: 96px; height: 96px; flex: 0 0 96px; }
+	#cover img { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; }
+	.nocover {
+		width: 96px; height: 96px; border-radius: 6px; border: 1px dashed #aaa;
+		display: flex; align-items: center; justify-content: center; font-size: 2em; opacity: .5;
+	}
+	.info { min-width: 0; flex: 1; }
+	#title { font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#artist, #album { opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.controls { display: flex; gap: 8px; justify-content: center; margin: 12px 0; }
+	.controls button { font-size: 1.2em; min-width: 52px; }
+	.row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+	.row label { width: 80px; flex: 0 0 80px; }
+	.row select, .row input[type=range] { flex: 1; min-width: 0; }
+	.toggles { display: flex; gap: 8px; justify-content: center; margin-top: 8px; flex-wrap: wrap; }
+	body.off .controls, body.off .row, body.off .toggles, body.off .media { opacity: .4; pointer-events: none; }
+	body.off #power { pointer-events: auto; opacity: 1; }
+</style>
+</head>
+<body>
+<div class="card">
+	<div class="header">
+		<span class="name">MusicCast</span>
+		<button id="power" title="Power">⏻</button>
+	</div>
+	<div class="media">
+		<div id="cover"></div>
+		<div class="info">
+			<div id="title"></div>
+			<div id="artist"></div>
+			<div id="album"></div>
+		</div>
+	</div>
+	<div class="controls">
+		<button id="previous" title="Zurück">⏮</button>
+		<button id="playpause" title="Play / Pause">▶</button>
+		<button id="next" title="Weiter">⏭</button>
+	</div>
+	<div class="row">
+		<label for="volume">Lautstärke</label>
+		<input id="volume" type="range">
+		<span id="volval" style="width:3em;text-align:right"></span>
+	</div>
+	<div class="row">
+		<label for="input">Eingang</label>
+		<select id="input"></select>
+	</div>
+	<div class="row">
+		<label for="favorite">Favorit</label>
+		<select id="favorite"></select>
+	</div>
+	<div class="toggles">
+		<button id="mute" title="Stumm">🔇 Stumm</button>
+		<button id="shuffle" title="Zufall">🔀 Shuffle</button>
+		<button id="repeat" title="Wiederholen">🔁 Repeat</button>
+	</div>
+</div>
+<script>
+	const initialState = __INITIAL_STATE__;
+	const $ = id => document.getElementById(id);
+	let current = initialState;
+	let volumeDragging = false;
+
+	function fillSelect(select, list, value) {
+		const key = JSON.stringify(list);
+		if (select.dataset.key !== key) {
+			select.dataset.key = key;
+			select.innerHTML = '';
+			list.forEach(item => {
+				const option = document.createElement('option');
+				option.value = item.value;
+				option.textContent = item.label;
+				select.appendChild(option);
+			});
+		}
+		select.value = String(value);
+	}
+
+	function render(s) {
+		current = s;
+		document.body.classList.toggle('off', !s.power);
+		$('power').classList.toggle('on', s.power);
+
+		$('cover').innerHTML = s.cover || '<div class="nocover">♫</div>';
+		$('title').textContent = s.title || '–';
+		$('artist').textContent = s.artist || '';
+		$('album').textContent = s.album || '';
+		$('playpause').textContent = s.state === 2 ? '⏸' : '▶';
+
+		const volume = $('volume');
+		volume.min = s.volumeMin;
+		volume.max = s.volumeMax;
+		volume.step = s.volumeStep;
+		if (!volumeDragging) {
+			volume.value = s.volume;
+			$('volval').textContent = s.volume;
+		}
+
+		$('mute').classList.toggle('on', s.mute);
+		$('shuffle').classList.toggle('on', s.shuffle);
+		$('repeat').classList.toggle('on', s.repeat);
+
+		fillSelect($('input'), s.inputs, s.input);
+		fillSelect($('favorite'), s.favorites, s.favorite);
+	}
+
+	$('power').addEventListener('click', () => requestAction('Power', !current.power));
+	$('previous').addEventListener('click', () => requestAction('Previous', 1));
+	$('next').addEventListener('click', () => requestAction('Next', 1));
+	$('playpause').addEventListener('click', () => requestAction('State', current.state === 2 ? 1 : 2));
+	$('mute').addEventListener('click', () => requestAction('Mute', !current.mute));
+	$('shuffle').addEventListener('click', () => requestAction('Shuffle', !current.shuffle));
+	$('repeat').addEventListener('click', () => requestAction('Repeat', !current.repeat));
+
+	const volume = $('volume');
+	volume.addEventListener('input', () => {
+		volumeDragging = true;
+		$('volval').textContent = volume.value;
+	});
+	volume.addEventListener('change', () => {
+		volumeDragging = false;
+		requestAction('Volume', Number(volume.value));
+	});
+
+	$('input').addEventListener('change', e => requestAction('Input', Number(e.target.value)));
+	$('favorite').addEventListener('change', e => requestAction('Favorite', Number(e.target.value)));
+
+	function handleMessage(data) {
+		render(data);
+	}
+
+	render(initialState);
+</script>
+</body>
+</html>

@@ -73,6 +73,7 @@ class MusicCastDevice extends IPSModule
 			$this->CreateStaticProfiles();
 			$this->RegisterVariables();
 			$this->RegisterTimers();
+			$this->SetVisualizationType(INSTANCE_VISUALIZATION_TYPE_HTML);
 		} catch (Exception $e) {
 			$this->LogError('Create() failed: ' . $e->getMessage());
 			$this->SetStatus(201);
@@ -341,6 +342,8 @@ class MusicCastDevice extends IPSModule
 					break;
 			}
 		}
+
+		$this->PushVisualization();
 	}
 
 	/**
@@ -489,7 +492,76 @@ class MusicCastDevice extends IPSModule
 			}
 		} catch (Exception $e) {
 			$this->LogError("RequestAction($ident) failed: " . $e->getMessage());
+		} finally {
+			$this->PushVisualization();
 		}
+	}
+
+	/**
+	 * Return the HTML tile (HTML-SDK). The current state is embedded so the tile is complete when opened.
+	 */
+	public function GetVisualizationTile()
+	{
+		$html = file_get_contents(__DIR__ . '/module.html');
+		return str_replace('__INITIAL_STATE__', json_encode($this->BuildVisualizationState(), JSON_HEX_TAG | JSON_HEX_AMP), $html);
+	}
+
+	/**
+	 * Send the current state to the HTML tile
+	 */
+	private function PushVisualization()
+	{
+		$this->UpdateVisualizationValue($this->BuildVisualizationState());
+	}
+
+	/**
+	 * Collect the values shown in the HTML tile
+	 */
+	private function BuildVisualizationState(): array
+	{
+		$volume = $this->VariableProfile('Volume');
+
+		return [
+			'power' => (bool)$this->GetValue('Power'),
+			'state' => (int)$this->GetValue('State'),
+			'title' => (string)$this->GetValue('Title'),
+			'artist' => (string)$this->GetValue('Artist'),
+			'album' => (string)$this->GetValue('Album'),
+			'cover' => (string)$this->GetValue('AlbumArt'),
+			'volume' => (int)$this->GetValue('Volume'),
+			'volumeMin' => (int)($volume['MinValue'] ?? 0),
+			'volumeMax' => (int)($volume['MaxValue'] ?? 100),
+			'volumeStep' => max(1, (int)($volume['StepSize'] ?? 1)),
+			'mute' => (bool)$this->GetValue('Mute'),
+			'shuffle' => (bool)$this->GetValue('Shuffle'),
+			'repeat' => (bool)$this->GetValue('Repeat'),
+			'input' => (int)$this->GetValue('Input'),
+			'inputs' => $this->ProfileAssociations('Input'),
+			'favorite' => (int)$this->GetValue('Favorite'),
+			'favorites' => $this->ProfileAssociations('Favorite')
+		];
+	}
+
+	/**
+	 * Return the custom or standard profile of a variable, null if none is set
+	 */
+	private function VariableProfile(string $ident): ?array
+	{
+		$variable = IPS_GetVariable($this->GetIDForIdent($ident));
+		$name = $variable['VariableCustomProfile'] ?: $variable['VariableProfile'];
+		return ($name !== '' && IPS_VariableProfileExists($name)) ? IPS_GetVariableProfile($name) : null;
+	}
+
+	/**
+	 * Return the associations of a variable profile as [value, label] pairs
+	 */
+	private function ProfileAssociations(string $ident): array
+	{
+		$profile = $this->VariableProfile($ident);
+		if ($profile === null) {
+			return [];
+		}
+		return array_map(fn($association) => ['value' => $association['Value'], 'label' => $association['Name']], $profile['Associations']);
 	}
 
 	/**
@@ -1133,6 +1205,7 @@ class MusicCastDevice extends IPSModule
 			$this->signalInfoUpdated();
 			$this->updateCoordinatorStatus();
 			$this->RefreshStatus();
+			$this->PushVisualization();
 		} catch (Exception $e) {
 			$this->LogError("DeviceSetup failed: " . $e->getMessage());
 		}

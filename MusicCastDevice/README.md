@@ -130,6 +130,10 @@ Komfortfunktionen (alle liefern `true` bei Erfolg, `false` bei Fehler):
 (WLAN, IP, MAC-Filter, Netzwerkname, AirPlay-PIN). Das Gateway sendet nur GET-Requests.
 `netusb/getListInfo` blockiert das Gerät bis zu 30 Sekunden.
 
+## Visualisierung
+
+Das Device stellt eine HTML-Kachel bereit (Symcon ab 7.1, HTML-SDK). Sie zeigt Power, Cover, Titel, Künstler und Album, Lautstärke, Eingang, Favoriten sowie Stumm, Shuffle und Repeat. Die Bedienelemente rufen `RequestAction` auf, der Zustand wird nach jedem Geräte-Event und jeder Aktion neu an die Kachel gesendet. Die Dateien liegen in `module.html` und `module.php` (`GetVisualizationTile`).
+
 ## Status
 
 | Code | Bedeutung |
