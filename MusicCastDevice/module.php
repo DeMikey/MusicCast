@@ -73,7 +73,7 @@ class MusicCastDevice extends IPSModule
 			$this->CreateStaticProfiles();
 			$this->RegisterVariables();
 			$this->RegisterTimers();
-			$this->SetVisualizationType(INSTANCE_VISUALIZATION_TYPE_HTML);
+			$this->SetVisualizationType(1);
 		} catch (Exception $e) {
 			$this->LogError('Create() failed: ' . $e->getMessage());
 			$this->SetStatus(201);
