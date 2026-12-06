@@ -7,7 +7,7 @@ in Echtzeit per UDP.
 
 Getestet mit: Yamaha YSP-2700, IP-Symcon unter Linux.
 
-Ursprünglich basiert das Projekt auf [mistljo/IPSMusicCast](https://github.com/mistljo/IPSMusicCast).
+Ursprünglich basiert das Projekt auf [mistljo/IPSMusicCast](https://github.com/mistljo/IPSMusicCast) von Joachim Mistlbacher.
 
 ## Module
 
