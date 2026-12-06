@@ -75,7 +75,7 @@ Hat das Gerät einen Tuner, gibt es **Tuner Band** (AM/FM/DAB) und **Tuner Prese
 
 - Ein **Koordinator** kann alle Variablen steuern.
 - Ein **Slave** steuert Power, Mute und Volume direkt. Wiedergabe (State, Previous, Next), Shuffle, Repeat, Favorite und Input werden an den Koordinator der Gruppe weitergeleitet. Der Koordinator wird über die `group_id` gefunden (Instanzen mit gleicher Gruppe und Rolle `server`). Ist kein Koordinator in Symcon vorhanden oder das Gerät in keiner Gruppe, wird der Befehl direkt am Gerät ausgeführt.
-- Die Wiedergabe-Informationen (Titel, Interpret usw.) werden bei allen Geräten aktualisiert. Bei ausgeschaltetem Koordinator werden alle Variablen außer Power ausgeblendet.
+- Die Wiedergabe-Informationen (Titel, Interpret usw.) werden bei allen Geräten aktualisiert. Alle Variablen sind im Objektbaum sichtbar (Ausblenden ist Sache des Nutzers).
 
 ## Öffentliche Funktionen
 
@@ -133,7 +133,7 @@ Komfortfunktionen (alle liefern `true` bei Erfolg, `false` bei Fehler):
 
 ## Visualisierung
 
-Das Device stellt eine HTML-Kachel bereit (Symcon ab 7.1, HTML-SDK). Sie zeigt Power, Cover, Titel, Künstler und Album, Lautstärke, Eingang, Favoriten und (falls vorhanden) Playlists. Bedienbar sind Power, Zurück, Play/Pause, Weiter, Stumm, Shuffle, Repeat, Lautstärke, Eingang, Favorit und Playlist. Ist die Kachel hoch genug (ab 280 px), erscheinen zusätzlich Gruppe, Klang, Sleep, Bass und Höhen. Die Bedienelemente rufen `RequestAction` auf, der Zustand wird nach jedem Geräte-Event und jeder Aktion neu an die Kachel gesendet. Die Dateien liegen in `module.html` und `module.php` (`GetVisualizationTile`).
+Das Device stellt eine HTML-Kachel bereit (Symcon ab 7.1, HTML-SDK). Sie zeigt Power, Cover, Titel, Künstler und Album, Lautstärke, Eingang, Favoriten und (falls vorhanden) Playlists. Bedienbar sind Power, Zurück, Play/Pause, Weiter, Stumm, Shuffle, Repeat, Lautstärke, Eingang, Favorit und Playlist. Ist die Kachel hoch genug (ab 280 px), erscheint zusätzlich der Sleep-Timer. Die Bedienelemente rufen `RequestAction` auf, der Zustand wird nach jedem Geräte-Event und jeder Aktion neu an die Kachel gesendet. Die Dateien liegen in `module.html` und `module.php` (`GetVisualizationTile`).
 
 ## Status
 

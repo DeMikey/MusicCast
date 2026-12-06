@@ -18,7 +18,7 @@ Netzwerkanbindung gibt es jetzt ein zentrales Gateway.
 - **Echtzeit-Updates** per UDP (Port 41100) statt Abfragen.
 - **Geräte-Profile** aus `system/getFeatures`: Lautstärkebereich, Eingänge und Anzahl der Favoriten kommen vom Gerät.
 - **MusicCast-Playlists** (Variable `Playlist`): Namen aus `netusb/getMcPlaylistName`, Start über `netusb/manageMcPlaylist`. Die Auswahl erscheint in der Kachel nur, wenn das Gerät `mc_playlist` unterstützt.
-- **Kachel-Layout** überarbeitet: Mute, Shuffle, Repeat und Power als Icons, Power grün (ein) / rot (aus), größere Auswahlfelder für Touch, erweiterte Zeile ab 280 px Höhe (Gruppe, Klang, Sleep, Bass, Höhen).
+- **Variablen sichtbar:** Das Device blendet Variablen nicht mehr automatisch aus (Gerät aus, kein Koordinator, Eingang ohne Radio). Beim Übernehmen werden alle Variablen eingeblendet.: Mute, Shuffle, Repeat und Power als Icons, Power grün (ein) / rot (aus), größere Auswahlfelder für Touch, erweiterte Zeile ab 280 px Höhe (Sleep).
 - **Slave-Fallback**: Ist ein Gerät keiner Gruppe zugeordnet, werden Befehle direkt am Gerät ausgeführt. Die Gruppen-Suche läuft live über `dist/getDistributionInfo`.
 - **Netzwerk-Interface** wird im Gateway nach IP-Adresse ausgewählt.
 - **HTTP-Port** konfigurierbar (Standard 80).

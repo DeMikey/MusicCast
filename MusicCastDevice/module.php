@@ -234,6 +234,7 @@ class MusicCastDevice extends IPSModule
 			$this->ValidateProperties();
 			$this->EnsureGatewayParent();
 			$this->SetInitialValues();
+			$this->ShowChildVariables();
 			$this->SetStatus(102);
 		} catch (Exception $e) {
 			$this->LogError('ApplyChanges() failed: ' . $e->getMessage());
@@ -432,17 +433,13 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Update power variable and show/hide child variables
+	 * Update power variable
 	 */
 	private function UpdatePowerVariable($powerState)
 	{
 		$isPowerOn = ($powerState === 'on');
 		$this->LogMessage("Power: " . ($isPowerOn ? 'on' : 'off'), KL_MESSAGE);
 		$this->SetValue('Power', $isPowerOn);
-		
-		if ($this->ReadPropertyBoolean('Coordinator')) {
-			$this->SetChildVariablesHidden(!$isPowerOn);
-		}
 	}
 
 	/**
@@ -454,10 +451,6 @@ class MusicCastDevice extends IPSModule
 			$inputId = $this->GetIDForIdent('Input');
 			$inputValue = $this->GetVariableIntegerByName($inputId, $inputName);
 			$this->SetValue('Input', $inputValue);
-			
-			// Show/hide playtime based on input
-			$showPlaytime = ($inputName === "net_radio");
-			IPS_SetHidden($this->GetIDForIdent("Playtime"), !$showPlaytime);
 		} catch (Exception $e) {
 			$this->LogWarning("UpdateInputVariable failed: " . $e->getMessage());
 		}
@@ -554,27 +547,11 @@ class MusicCastDevice extends IPSModule
 	 */
 	private function BuildExtendedRows(): array
 	{
-		$rows = [['label' => 'Gruppe', 'value' => (string)$this->GetValue('GroupName') ?: '–']];
+		$rows = [];
 
-		if ($this->FindVariable('SoundProgram')) {
-			$program = (string)$this->GetValue('SoundProgram');
-			foreach ($this->ProfileAssociations('SoundProgram') as $association) {
-				if ((string)$association['value'] === $program) {
-					$program = (string)$association['label'];
-					break;
-				}
-			}
-			$rows[] = ['label' => 'Klang', 'value' => $program];
-		}
 		if ($this->FindVariable('Sleep')) {
 			$sleep = (int)$this->GetValue('Sleep');
 			$rows[] = ['label' => 'Sleep', 'value' => $sleep > 0 ? $sleep . ' min' : 'aus'];
-		}
-		if ($this->FindVariable('Bass')) {
-			$rows[] = ['label' => 'Bass', 'value' => (string)$this->GetValue('Bass')];
-		}
-		if ($this->FindVariable('Treble')) {
-			$rows[] = ['label' => 'Höhen', 'value' => (string)$this->GetValue('Treble')];
 		}
 		return $rows;
 	}
@@ -1272,7 +1249,6 @@ class MusicCastDevice extends IPSModule
 			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
 			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"), KL_MESSAGE);
 			
-			$this->SetChildVariablesHidden(!$isCoordinator);
 			$this->RefreshDistributionState();
 		} catch (Exception $e) {
 			$this->LogError("updateCoordinatorStatus failed: " . $e->getMessage());
@@ -1280,17 +1256,12 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Show/hide all variables except power when device offline
+	 * Make all variables visible in the object tree (also for instances created by older versions)
 	 */
-	private function SetChildVariablesHidden($hidden)
+	private function ShowChildVariables()
 	{
-		$allChildIds = IPS_GetChildrenIDs($this->InstanceID);
-		foreach ($allChildIds as $childId) {
-			// Power variables (all zones) stay visible
-			$ident = IPS_GetObject($childId)['ObjectIdent'];
-			if (substr($ident, -5) !== 'Power') {
-				IPS_SetHidden($childId, $hidden);
-			}
+		foreach (IPS_GetChildrenIDs($this->InstanceID) as $childId) {
+			IPS_SetHidden($childId, false);
 		}
 	}
 
