@@ -1185,6 +1185,7 @@ class MusicCastDevice extends IPSModule
 	{
 		$groupId = $this->RefreshDistributionState()['groupId'];
 		if ($groupId === '') {
+			$this->LogMessage('Gruppen-Suche: Device ist in keiner Gruppe (role none)', KL_MESSAGE);
 			return null;
 		}
 
@@ -1193,10 +1194,12 @@ class MusicCastDevice extends IPSModule
 				continue;
 			}
 			$state = MUC_RefreshDistributionState($instanceId);
+			$this->LogMessage(sprintf('Gruppen-Suche: %s group=%s role=%s', IPS_GetName($instanceId), $state['groupId'], $state['role']), KL_MESSAGE);
 			if ($state['groupId'] === $groupId && $state['role'] === 'server') {
 				return $instanceId;
 			}
 		}
+		$this->LogMessage("Gruppen-Suche: kein Server mit group=$groupId in Symcon gefunden", KL_WARNING);
 		return null;
 	}
 
