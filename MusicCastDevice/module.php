@@ -1,20 +1,57 @@
 <?php
 
+require_once __DIR__ . '/../libs/YxcApi.php';
+
 /**
  * MusicCastDevice Modul - Device Control
  * 
  * Verwaltet ein einzelnes Yamaha MusicCast Device mit:
- * - Power- & Volume-Kontrolle
+ * - Power- & Volume-Kontrolle (Main und weitere Zonen)
+ * - Sound-Einstellungen (Sound Program, Bass/Treble, Balance, Subwoofer, Direct, ...)
  * - Playback-Steuerung (Play/Pause/Stop/Previous/Next)
+ * - Tuner (Band, Preset, Frequenz)
  * - Favoriten & Input-Quellen
  * - Track-Information (Title, Artist, Album, Cover)
  * - Coordinator/Slave-Management für Gruppen
+ * - Alle weiteren Befehle der Yamaha Extended Control API über MUC_SendRequest()
  * 
  * @author Refactored 2026
  * @version 2.0
  */
 class MusicCastDevice extends IPSModule
 {
+	/**
+	 * Zonen-Funktionen, die als Variablen abgebildet werden.
+	 * kind: power | switch | range | list | sleep
+	 * func: Eintrag in zone.func_list (null = nur Liste prüfen)
+	 * status: Schlüssel in getStatus bzw. im Event, [Objekt, Schlüssel] für verschachtelte Werte
+	 */
+	private const ZONE_FEATURES = [
+		'Power' => ['name' => 'Power', 'kind' => 'power', 'func' => 'power', 'status' => 'power', 'cmd' => 'setPower'],
+		'Volume' => ['name' => 'Volume', 'kind' => 'range', 'func' => 'volume', 'range' => 'volume', 'status' => 'volume', 'cmd' => 'setVolume', 'param' => 'volume'],
+		'Mute' => ['name' => 'Mute', 'kind' => 'switch', 'func' => 'mute', 'status' => 'mute', 'cmd' => 'setMute', 'profile' => 'MUC_Mute'],
+		'Input' => ['name' => 'Input', 'kind' => 'list', 'func' => null, 'list' => 'input_list', 'status' => 'input', 'cmd' => 'setInput', 'param' => 'input'],
+		'SoundProgram' => ['name' => 'Sound Program', 'kind' => 'list', 'func' => 'sound_program', 'list' => 'sound_program_list', 'status' => 'sound_program', 'cmd' => 'setSoundProgram', 'param' => 'program'],
+		'Sleep' => ['name' => 'Sleep Timer', 'kind' => 'sleep', 'func' => 'sleep', 'status' => 'sleep', 'cmd' => 'setSleep', 'param' => 'sleep'],
+		'Bass' => ['name' => 'Bass', 'kind' => 'range', 'func' => 'tone_control', 'range' => 'tone_control', 'status' => ['tone_control', 'bass'], 'cmd' => 'setToneControl', 'param' => 'bass'],
+		'Treble' => ['name' => 'Treble', 'kind' => 'range', 'func' => 'tone_control', 'range' => 'tone_control', 'status' => ['tone_control', 'treble'], 'cmd' => 'setToneControl', 'param' => 'treble'],
+		'Balance' => ['name' => 'Balance', 'kind' => 'range', 'func' => 'balance', 'range' => 'balance', 'status' => 'balance', 'cmd' => 'setBalance', 'param' => 'value'],
+		'SubwooferVolume' => ['name' => 'Subwoofer Volume', 'kind' => 'range', 'func' => 'subwoofer_volume', 'range' => 'subwoofer_volume', 'status' => 'subwoofer_volume', 'cmd' => 'setSubwooferVolume', 'param' => 'volume'],
+		'DialogueLevel' => ['name' => 'Dialogue Level', 'kind' => 'range', 'func' => 'dialogue_level', 'range' => 'dialogue_level', 'status' => 'dialogue_level', 'cmd' => 'setDialogueLevel', 'param' => 'value'],
+		'DialogueLift' => ['name' => 'Dialogue Lift', 'kind' => 'range', 'func' => 'dialogue_lift', 'range' => 'dialogue_lift', 'status' => 'dialogue_lift', 'cmd' => 'setDialogueLift', 'param' => 'value'],
+		'Direct' => ['name' => 'Direct', 'kind' => 'switch', 'func' => 'direct', 'status' => 'direct', 'cmd' => 'setDirect'],
+		'PureDirect' => ['name' => 'Pure Direct', 'kind' => 'switch', 'func' => 'pure_direct', 'status' => 'pure_direct', 'cmd' => 'setPureDirect'],
+		'Enhancer' => ['name' => 'Enhancer', 'kind' => 'switch', 'func' => 'enhancer', 'status' => 'enhancer', 'cmd' => 'setEnhancer'],
+		'ClearVoice' => ['name' => 'Clear Voice', 'kind' => 'switch', 'func' => 'clear_voice', 'status' => 'clear_voice', 'cmd' => 'setClearVoice'],
+		'BassExtension' => ['name' => 'Bass Extension', 'kind' => 'switch', 'func' => 'bass_extension', 'status' => 'bass_extension', 'cmd' => 'setBassExtension'],
+		'Surround3D' => ['name' => '3D Surround', 'kind' => 'switch', 'func' => 'surround_3d', 'status' => 'surround_3d', 'cmd' => 'set3dSurround'],
+	];
+
+	// Diese Variablen der Main-Zone werden von der bestehenden Logik gepflegt
+	private const LEGACY_MAIN = ['Power', 'Volume', 'Mute', 'Input'];
+
+	private const TUNER_BANDS = ['am', 'fm', 'dab'];
+
 	// Alle Netzwerk-Zugriffe laufen über das MusicCast Gateway (Parent)
 	private const GATEWAY_MODULE_ID = '{C13D7F88-B8A6-4B75-B426-C0E5B1D8B9C2}';
 	private const DATA_ID_TO_GATEWAY = '{D1A21138-9C67-4F56-97F9-A26B53ADCB53}';
@@ -23,7 +60,6 @@ class MusicCastDevice extends IPSModule
 	private const MAX_RECURSIVE_DEPTH = 10;
 	private const SUBSCRIPTION_INTERVAL = 540000; // 9 Minuten
 	private const SETUP_TIMER_INTERVAL = 2000;
-	private const COORDINATOR_LABEL = 'Power'; // Only variable that's visible for both roles
 
 	/**
 	 * Module initialization - Register properties and variables
@@ -105,6 +141,7 @@ class MusicCastDevice extends IPSModule
 		$this->EnsureProfile('MUC_Previous', 1, [[1, 'Previous']]);
 		$this->EnsureProfile('MUC_Next', 1, [[1, 'Next']]);
 		$this->EnsureProfile('MUC_Volume', 1, [], [0, 100, 1]);
+		$this->EnsureProfile('MUC_Sleep', 1, [[0, 'Off'], [30, '30 min'], [60, '60 min'], [90, '90 min'], [120, '120 min']]);
 	}
 
 	/**
@@ -292,7 +329,29 @@ class MusicCastDevice extends IPSModule
 				case 'dist':
 					$this->ProcessDistSection($bufferJSON->dist);
 					break;
+				case 'zone2':
+				case 'zone3':
+				case 'zone4':
+					$this->ProcessZoneSection($key, json_decode(json_encode($bufferJSON->$key), true));
+					break;
+				case 'tuner':
+					if (!empty($bufferJSON->tuner->play_info_updated)) {
+						$this->TunerRefresh();
+					}
+					break;
 			}
+		}
+	}
+
+	/**
+	 * Process events of an additional zone (zone2-4)
+	 */
+	private function ProcessZoneSection(string $zone, array $section)
+	{
+		$this->ApplyZoneStatus($zone, $section);
+		
+		if (!empty($section['status_updated'])) {
+			$this->RefreshZone($zone);
 		}
 	}
 
@@ -301,6 +360,13 @@ class MusicCastDevice extends IPSModule
 	 */
 	private function ProcessMainSection($mainData)
 	{
+		$section = json_decode(json_encode($mainData), true);
+		$this->ApplyZoneStatus('main', $section);
+		
+		if (!empty($section['status_updated'])) {
+			$this->RefreshZone('main');
+		}
+		
 		if (property_exists($mainData, 'mute')) {
 			$this->LogMessage('Mute: ' . ($mainData->mute ? 'true' : 'false'), KL_MESSAGE);
 			$this->SetValue("Mute", $mainData->mute);
@@ -406,6 +472,10 @@ class MusicCastDevice extends IPSModule
 		try {
 			$this->ValidateProperties();
 
+			if ($this->HandleGenericAction($ident, $value)) {
+				return;
+			}
+
 			$isCoordinator = $this->ReadPropertyBoolean('Coordinator');
 			
 			if ($isCoordinator) {
@@ -480,21 +550,32 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Send a control command to the device via the gateway
+	 * Send a validated control command to the device via the gateway
 	 * 
-	 * @throws Exception when the device is not reachable or rejects the command
+	 * @param string $path e.g. 'main/setVolume' or '{zone}/setVolume' (with parameter 'zone')
+	 * @return array Response of the device (response_code is 0)
+	 * @throws Exception when the command is invalid, the device is not reachable or rejects it
 	 */
-	private function SendCommand(string $path, array $params = [])
+	private function SendCommand(string $path, array $params = []): array
 	{
-		$result = $this->GatewayRequest($path, $params);
+		try {
+			$request = YxcApi::Build($path, $params);
+		} catch (InvalidArgumentException $e) {
+			throw new Exception($e->getMessage());
+		}
+		
+		$result = $this->GatewayRequest($request['path'], $request['query']);
 		
 		if ($result === null) {
 			throw new Exception("Device not reachable ($path)");
 		}
 		
-		if (($result['response_code'] ?? -1) !== 0) {
-			throw new Exception("Device rejected $path (response_code " . ($result['response_code'] ?? 'n/a') . ")");
+		$code = $result['response_code'] ?? -1;
+		if ($code !== 0) {
+			throw new Exception("Device rejected $path: " . YxcApi::ErrorText((int)$code) . " (response_code $code)");
 		}
+		
+		return $result;
 	}
 
 	/**
@@ -611,6 +692,192 @@ class MusicCastDevice extends IPSModule
 		$this->SendCommand('netusb/recallPreset', ['zone' => 'main', 'num' => $favoriteIndex + 1]);
 		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1), KL_MESSAGE);
 		$this->SetValue('Favorite', $favoriteIndex);
+	}
+
+	/**
+	 * Send any command of the Yamaha Extended Control API to the device
+	 * 
+	 * Example: MUC_SendRequest($id, 'main/setSoundProgram', ['program' => 'straight']);
+	 * Zone commands also work as template: '{zone}/setMute' with ['zone' => 'zone2', 'enable' => true]
+	 * 
+	 * @param string $path Endpoint, e.g. 'netusb/getPlayInfo'
+	 * @param array $params Parameters of the endpoint (validated against the API catalog)
+	 * @return array|false Response of the device or false on error (see message log)
+	 */
+	public function SendRequest(string $path, array $params = [])
+	{
+		try {
+			return $this->SendCommand($path, $params);
+		} catch (Exception $e) {
+			$this->LogWarning($e->getMessage());
+			return false;
+		}
+	}
+
+	/**
+	 * Features of the device (/system/getFeatures)
+	 */
+	public function GetDeviceFeatures()
+	{
+		return $this->SendRequest('system/getFeatures');
+	}
+
+	/**
+	 * Status of a zone (/<zone>/getStatus)
+	 */
+	public function GetZoneStatus(string $zone = 'main')
+	{
+		return $this->SendRequest($zone . '/getStatus');
+	}
+
+	public function SetZonePower(string $zone, bool $on): bool
+	{
+		return $this->SendRequest($zone . '/setPower', ['power' => $on ? 'on' : 'standby']) !== false;
+	}
+
+	/**
+	 * @param int|string $volume Value in the range of the device or 'up' / 'down'
+	 */
+	public function SetZoneVolume(string $zone, $volume, int $step = 0): bool
+	{
+		return $this->SendRequest($zone . '/setVolume', ['volume' => $volume, 'step' => $step > 0 ? $step : null]) !== false;
+	}
+
+	public function SetZoneMute(string $zone, bool $mute): bool
+	{
+		return $this->SendRequest($zone . '/setMute', ['enable' => $mute]) !== false;
+	}
+
+	public function SetZoneInput(string $zone, string $input): bool
+	{
+		return $this->SendRequest($zone . '/setInput', ['input' => $input]) !== false;
+	}
+
+	public function SetSoundProgram(string $zone, string $program): bool
+	{
+		return $this->SendRequest($zone . '/setSoundProgram', ['program' => $program]) !== false;
+	}
+
+	/**
+	 * @param int $minutes 0, 30, 60, 90 or 120
+	 */
+	public function SetSleep(string $zone, int $minutes): bool
+	{
+		return $this->SendRequest($zone . '/setSleep', ['sleep' => $minutes]) !== false;
+	}
+
+	/**
+	 * @param string $mode '' (unchanged), 'manual', 'auto' or 'bypass'
+	 */
+	public function SetToneControl(string $zone, int $bass, int $treble, string $mode = ''): bool
+	{
+		return $this->SendRequest($zone . '/setToneControl', ['mode' => $mode === '' ? null : $mode, 'bass' => $bass, 'treble' => $treble]) !== false;
+	}
+
+	/**
+	 * Switch a zone function on or off
+	 * 
+	 * @param string $feature direct, pure_direct, enhancer, clear_voice, bass_extension, surround_3d or contents_display
+	 */
+	public function SetZoneSwitch(string $zone, string $feature, bool $enable): bool
+	{
+		$commands = [
+			'direct' => 'setDirect',
+			'pure_direct' => 'setPureDirect',
+			'enhancer' => 'setEnhancer',
+			'clear_voice' => 'setClearVoice',
+			'bass_extension' => 'setBassExtension',
+			'surround_3d' => 'set3dSurround',
+			'contents_display' => 'setContentsDisplay',
+		];
+		if (!isset($commands[$feature])) {
+			$this->LogWarning("Unknown zone function: $feature");
+			return false;
+		}
+		
+		return $this->SendRequest($zone . '/' . $commands[$feature], ['enable' => $enable]) !== false;
+	}
+
+	public function RecallScene(string $zone, int $scene): bool
+	{
+		return $this->SendRequest($zone . '/recallScene', ['num' => $scene]) !== false;
+	}
+
+	/**
+	 * @param string $cursor up, down, left, right, select or return
+	 */
+	public function ControlCursor(string $zone, string $cursor): bool
+	{
+		return $this->SendRequest($zone . '/controlCursor', ['cursor' => $cursor]) !== false;
+	}
+
+	/**
+	 * @param string $menu on_screen, top_menu, menu, option, display, help, home, mode, red, green, yellow or blue
+	 */
+	public function ControlMenu(string $zone, string $menu): bool
+	{
+		return $this->SendRequest($zone . '/controlMenu', ['menu' => $menu]) !== false;
+	}
+
+	public function TunerSetBand(string $band): bool
+	{
+		return $this->SendRequest('tuner/setBand', ['band' => $band]) !== false;
+	}
+
+	/**
+	 * @param string $tuning up, down, cancel, auto_up, auto_down, tp_up, tp_down or direct
+	 * @param int $frequency kHz, only for 'direct'
+	 */
+	public function TunerSetFrequency(string $band, string $tuning, int $frequency = 0): bool
+	{
+		return $this->SendRequest('tuner/setFreq', ['band' => $band, 'tuning' => $tuning, 'num' => $frequency > 0 ? $frequency : null]) !== false;
+	}
+
+	/**
+	 * @param string $band 'common' (band independent presets), 'am', 'fm' or 'dab'
+	 */
+	public function TunerRecallPreset(string $zone, string $band, int $number): bool
+	{
+		return $this->SendRequest('tuner/recallPreset', ['zone' => $zone, 'band' => $band, 'num' => $number]) !== false;
+	}
+
+	/**
+	 * @param string $playback play, stop, pause, play_pause, previous, next, fast_reverse_start/end, fast_forward_start/end
+	 */
+	public function NetUsbPlayback(string $playback): bool
+	{
+		return $this->SendRequest('netusb/setPlayback', ['playback' => $playback]) !== false;
+	}
+
+	/**
+	 * @param string $mode off, one or all
+	 */
+	public function NetUsbSetRepeat(string $mode): bool
+	{
+		return $this->SendRequest('netusb/setRepeat', ['mode' => $mode]) !== false;
+	}
+
+	/**
+	 * @param string $mode off, on, songs or albums
+	 */
+	public function NetUsbSetShuffle(string $mode): bool
+	{
+		return $this->SendRequest('netusb/setShuffle', ['mode' => $mode]) !== false;
+	}
+
+	public function NetUsbRecallPreset(string $zone, int $number): bool
+	{
+		return $this->SendRequest('netusb/recallPreset', ['zone' => $zone, 'num' => $number]) !== false;
+	}
+
+	public function RequestNetworkReboot(): bool
+	{
+		return $this->SendRequest('system/requestNetworkReboot') !== false;
+	}
+
+	public function RequestSystemReboot(): bool
+	{
+		return $this->SendRequest('system/requestSystemReboot') !== false;
 	}
 
 	/**
@@ -838,7 +1105,9 @@ class MusicCastDevice extends IPSModule
 	{
 		$allChildIds = IPS_GetChildrenIDs($this->InstanceID);
 		foreach ($allChildIds as $childId) {
-			if (IPS_GetName($childId) !== self::COORDINATOR_LABEL) {
+			// Power variables (all zones) stay visible
+			$ident = IPS_GetObject($childId)['ObjectIdent'];
+			if (substr($ident, -5) !== 'Power') {
 				IPS_SetHidden($childId, $hidden);
 			}
 		}
@@ -856,9 +1125,12 @@ class MusicCastDevice extends IPSModule
 			if ($features === null) {
 				$this->LogWarning("Could not read device features, profiles are not updated");
 			} else {
+				$this->SetBuffer('Features', json_encode($features));
 				$this->CreateVolumeProfile($features);
 				$this->CreateInputProfile($features);
 				$this->CreateFavoriteProfile($features);
+				$this->RegisterZoneVariables($features);
+				$this->RegisterTunerVariables($features);
 			}
 			
 			$this->updateSpeakerIP();
@@ -871,26 +1143,381 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Read the current state from the device (power, volume, mute, input, playback)
+	 * Read the current state from the device (all zones, tuner and playback)
 	 */
 	public function RefreshStatus()
 	{
 		try {
-			$status = $this->GatewayRequest('main/getStatus');
-			if ($status !== null && ($status['response_code'] ?? -1) === 0) {
-				$main = [];
-				foreach (['power', 'volume', 'mute', 'input'] as $key) {
-					if (isset($status[$key])) {
-						$main[$key] = $status[$key];
-					}
-				}
-				$this->ProcessMainSection((object)$main);
+			foreach ($this->GetKnownZones() as $zone) {
+				$this->RefreshZone($zone);
 			}
 			
+			$this->TunerRefresh();
 			$this->playInfoUpdated();
 		} catch (Exception $e) {
 			$this->LogWarning("RefreshStatus failed: " . $e->getMessage());
 		}
+	}
+
+	/**
+	 * Read /<zone>/getStatus and update the variables of the zone
+	 */
+	private function RefreshZone(string $zone)
+	{
+		$status = $this->GatewayRequest($zone . '/getStatus');
+		if ($status === null || ($status['response_code'] ?? -1) !== 0) {
+			return;
+		}
+		
+		if ($zone === 'main') {
+			$this->ProcessMainSection((object)array_intersect_key($status, array_flip(['power', 'volume', 'mute', 'input'])));
+		}
+		$this->ApplyZoneStatus($zone, $status);
+	}
+
+	/**
+	 * Main plus every additional zone that has variables
+	 */
+	private function GetKnownZones(): array
+	{
+		$zones = ['main'];
+		foreach (['zone2', 'zone3', 'zone4'] as $zone) {
+			if ($this->FindVariable($this->ZoneIdent($zone, 'Power')) || $this->FindVariable($this->ZoneIdent($zone, 'Input'))) {
+				$zones[] = $zone;
+			}
+		}
+		
+		return $zones;
+	}
+
+	private function ZoneIdent(string $zone, string $base): string
+	{
+		return $zone === 'main' ? $base : ucfirst($zone) . '_' . $base;
+	}
+
+	/**
+	 * @return int Variable id or 0 when the variable does not exist
+	 */
+	private function FindVariable(string $ident): int
+	{
+		return (int)@IPS_GetObjectIDByIdent($ident, $this->InstanceID);
+	}
+
+	/**
+	 * Features of the device (cached, read from the device when not yet known)
+	 */
+	private function GetCachedFeatures(): ?array
+	{
+		$cached = json_decode($this->GetBuffer('Features'), true);
+		if (is_array($cached)) {
+			return $cached;
+		}
+		
+		$features = $this->GatewayRequest('system/getFeatures');
+		if ($features !== null) {
+			$this->SetBuffer('Features', json_encode($features));
+		}
+		
+		return $features;
+	}
+
+	/**
+	 * Whether the zone offers the function described by a ZONE_FEATURES entry
+	 */
+	private function ZoneSupports(array $zoneInfo, array $feature): bool
+	{
+		if ($feature['func'] !== null && !in_array($feature['func'], $zoneInfo['func_list'] ?? [], true)) {
+			return false;
+		}
+		if (isset($feature['list'])) {
+			return !empty($zoneInfo[$feature['list']]);
+		}
+		
+		return true;
+	}
+
+	/**
+	 * Range (min, max, step) of a parameter of the zone, taken from range_step
+	 */
+	private function ZoneRange(array $zoneInfo, string $rangeId): ?array
+	{
+		foreach ($zoneInfo['range_step'] ?? [] as $range) {
+			if (($range['id'] ?? '') === $rangeId) {
+				return [(int)$range['min'], (int)$range['max'], max(1, (int)$range['step'])];
+			}
+		}
+		
+		return null;
+	}
+
+	/**
+	 * Create the variables of every zone according to the features of the device
+	 */
+	private function RegisterZoneVariables(array $features)
+	{
+		$deviceId = $this->ReadPropertyString('DeviceID');
+		
+		foreach ($features['zone'] ?? [] as $zoneIndex => $zoneInfo) {
+			$zone = $zoneInfo['id'] ?? '';
+			if (!in_array($zone, YxcApi::ZONES, true)) {
+				continue;
+			}
+			
+			$position = 100 * ($zoneIndex + 1);
+			$prefix = $zone === 'main' ? '' : 'Zone ' . substr($zone, 4) . ' ';
+			$created = 0;
+			
+			foreach (array_keys(self::ZONE_FEATURES) as $offset => $base) {
+				$feature = self::ZONE_FEATURES[$base];
+				if (($zone === 'main' && in_array($base, self::LEGACY_MAIN, true)) || !$this->ZoneSupports($zoneInfo, $feature)) {
+					continue;
+				}
+				
+				try {
+					$profileName = "MUC_{$base}_{$deviceId}_{$zone}";
+					$type = 'integer';
+					$profile = $profileName;
+					
+					switch ($feature['kind']) {
+						case 'power':
+							$type = 'boolean';
+							$profile = '~Switch';
+							break;
+						case 'switch':
+							$type = 'boolean';
+							$profile = $feature['profile'] ?? '~Switch';
+							break;
+						case 'sleep':
+							$profile = 'MUC_Sleep';
+							break;
+						case 'range':
+							$range = $this->ZoneRange($zoneInfo, $feature['range']);
+							if ($range === null) {
+								continue 2;
+							}
+							$this->EnsureProfile($profileName, 1, [], $range);
+							break;
+						case 'list':
+							$associations = [];
+							foreach (array_values($zoneInfo[$feature['list']]) as $index => $id) {
+								$associations[] = [$index, $id];
+							}
+							$this->EnsureProfile($profileName, 1, $associations);
+							break;
+					}
+					
+					$this->RegisterVariable($this->ZoneIdent($zone, $base), $prefix . $feature['name'], $type, $profile, $position + $offset, true);
+					$created++;
+				} catch (Exception $e) {
+					$this->LogWarning("Variable $base ($zone) failed: " . $e->getMessage());
+				}
+			}
+			
+			$this->LogMessage("Zone $zone: $created additional variables", KL_MESSAGE);
+		}
+	}
+
+	/**
+	 * Update the variables of a zone from a status or event object
+	 */
+	private function ApplyZoneStatus(string $zone, array $status)
+	{
+		foreach (self::ZONE_FEATURES as $base => $feature) {
+			if ($zone === 'main' && in_array($base, self::LEGACY_MAIN, true)) {
+				continue;
+			}
+			
+			$value = $status;
+			foreach ((array)$feature['status'] as $key) {
+				$value = is_array($value) && array_key_exists($key, $value) ? $value[$key] : null;
+			}
+			
+			$ident = $this->ZoneIdent($zone, $base);
+			$variableId = $value === null ? 0 : $this->FindVariable($ident);
+			if ($variableId === 0) {
+				continue;
+			}
+			
+			try {
+				switch ($feature['kind']) {
+					case 'power':
+						$this->SetValue($ident, $value === 'on');
+						break;
+					case 'switch':
+						$this->SetValue($ident, (bool)$value);
+						break;
+					case 'list':
+						$this->SetValue($ident, $this->GetVariableIntegerByName($variableId, (string)$value));
+						break;
+					default:
+						$this->SetValue($ident, (int)round((float)$value));
+				}
+			} catch (Exception $e) {
+				$this->LogWarning("Status $base ($zone): " . $e->getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Actions of the additional variables (zones and tuner)
+	 * 
+	 * @return bool true when the ident was handled
+	 */
+	private function HandleGenericAction($ident, $value): bool
+	{
+		$zone = 'main';
+		$base = $ident;
+		if (preg_match('/^Zone([234])_(.+)$/', $ident, $matches)) {
+			$zone = 'zone' . $matches[1];
+			$base = $matches[2];
+		}
+		
+		if (isset(self::ZONE_FEATURES[$base]) && ($zone !== 'main' || !in_array($base, self::LEGACY_MAIN, true))) {
+			$this->SetZoneFeature($zone, $base, $value);
+			return true;
+		}
+		
+		switch ($ident) {
+			case 'TunerBand':
+				$this->SendCommand('tuner/setBand', ['band' => $this->GetVariableValueName($this->GetIDForIdent($ident), $value)]);
+				$this->SetValue($ident, $value);
+				return true;
+			case 'TunerPreset':
+				$this->RecallTunerPreset((int)$value);
+				return true;
+		}
+		
+		return false;
+	}
+
+	/**
+	 * Send the value of a zone variable to the device
+	 */
+	private function SetZoneFeature(string $zone, string $base, $value)
+	{
+		$feature = self::ZONE_FEATURES[$base];
+		$ident = $this->ZoneIdent($zone, $base);
+		
+		switch ($feature['kind']) {
+			case 'power':
+				$params = ['power' => $value ? 'on' : 'standby'];
+				break;
+			case 'switch':
+				$params = ['enable' => (bool)$value];
+				break;
+			case 'list':
+				$params = [$feature['param'] => $this->GetVariableValueName($this->GetIDForIdent($ident), $value)];
+				break;
+			default:
+				$params = [$feature['param'] => (int)$value];
+		}
+		
+		$this->SendCommand($zone . '/' . $feature['cmd'], $params);
+		$this->LogMessage("$ident: " . json_encode($params), KL_MESSAGE);
+		$this->SetValue($ident, $value);
+	}
+
+	/**
+	 * Create the tuner variables when the device has a tuner
+	 */
+	private function RegisterTunerVariables(array $features)
+	{
+		$tuner = $features['tuner'] ?? null;
+		if (!is_array($tuner)) {
+			return;
+		}
+		
+		try {
+			$deviceId = $this->ReadPropertyString('DeviceID');
+			
+			$bands = array_values(array_intersect(self::TUNER_BANDS, $tuner['func_list'] ?? []));
+			if (!empty($bands)) {
+				$associations = [];
+				foreach ($bands as $index => $band) {
+					$associations[] = [$index, $band];
+				}
+				$this->EnsureProfile("MUC_TunerBand_$deviceId", 1, $associations);
+				$this->RegisterVariable('TunerBand', 'Tuner Band', 'integer', "MUC_TunerBand_$deviceId", 200, true);
+			}
+			
+			$presetCount = (int)($tuner['preset']['num'] ?? 0);
+			if ($presetCount > 0) {
+				$associations = [[0, '-']];
+				for ($number = 1; $number <= $presetCount; $number++) {
+					$associations[] = [$number, "Preset $number"];
+				}
+				$this->EnsureProfile("MUC_TunerPreset_$deviceId", 1, $associations);
+				$this->RegisterVariable('TunerPreset', 'Tuner Preset', 'integer', "MUC_TunerPreset_$deviceId", 201, true);
+			}
+			
+			$this->RegisterVariable('TunerFrequency', 'Tuner Frequency', 'string', '', 202, false);
+			$this->RegisterVariable('TunerStation', 'Tuner Station', 'string', '', 203, false);
+		} catch (Exception $e) {
+			$this->LogWarning("RegisterTunerVariables failed: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Update the tuner variables from /tuner/getPlayInfo
+	 */
+	private function TunerRefresh()
+	{
+		if (!$this->FindVariable('TunerFrequency')) {
+			return;
+		}
+		
+		$info = $this->GatewayRequest('tuner/getPlayInfo');
+		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
+			return;
+		}
+		
+		$band = $info['band'] ?? '';
+		$section = $info[$band] ?? [];
+		
+		try {
+			if ($this->FindVariable('TunerBand')) {
+				$this->SetValue('TunerBand', $this->GetVariableIntegerByName($this->GetIDForIdent('TunerBand'), $band));
+			}
+		} catch (Exception $e) {
+			$this->LogWarning('TunerBand: ' . $e->getMessage());
+		}
+		
+		if ($this->FindVariable('TunerPreset')) {
+			$this->SetValue('TunerPreset', (int)($section['preset'] ?? 0));
+		}
+		
+		if ($band === 'fm') {
+			$frequency = sprintf('%.2f MHz', ($section['freq'] ?? 0) / 1000);
+			$station = $info['rds']['program_service'] ?? '';
+		} elseif ($band === 'am') {
+			$frequency = ($section['freq'] ?? 0) . ' kHz';
+			$station = '';
+		} else {
+			$frequency = $section['ch_label'] ?? '';
+			$station = $section['service_label'] ?? '';
+		}
+		
+		$this->SetValue('TunerFrequency', $frequency);
+		$this->SetValue('TunerStation', $station);
+	}
+
+	/**
+	 * Recall a tuner preset (preset type 'common' ignores the band)
+	 */
+	private function RecallTunerPreset(int $number)
+	{
+		if ($number < 1) {
+			return;
+		}
+		
+		$features = $this->GetCachedFeatures();
+		$band = 'common';
+		if (($features['tuner']['preset']['type'] ?? 'common') === 'separate') {
+			$band = $this->GetVariableValueName($this->GetIDForIdent('TunerBand'), $this->GetValue('TunerBand'));
+		}
+		
+		$this->SendCommand('tuner/recallPreset', ['zone' => 'main', 'band' => $band, 'num' => $number]);
+		$this->SetValue('TunerPreset', $number);
 	}
 
 	/**

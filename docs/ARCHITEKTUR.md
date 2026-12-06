@@ -128,14 +128,32 @@ darf nur Buchstaben, Ziffern, `_` und `/` enthalten.
 | Input | `main/setInput` |
 | Favorite | `netusb/recallPreset` (`zone=main`, `num`) |
 | Shuffle / Repeat | `netusb/toggleShuffle` / `netusb/toggleRepeat` |
+| Zone 2–4: Power, Volume, Mute, Input | `<zone>/setPower`, `setVolume`, `setMute`, `setInput` |
+| Sound Program, Sleep, Bass, Treble, Balance, Subwoofer, Dialogue, Schalter | `<zone>/setSoundProgram`, `setSleep`, `setToneControl`, `setBalance`, `setSubwooferVolume`, `setDialogueLevel`, `setDialogueLift`, `setDirect` usw. |
+| Tuner Band / Preset | `tuner/setBand` / `tuner/recallPreset` |
+
+### API-Katalog
+
+`libs/YxcApi.php` beschreibt die Endpunkte der Yamaha Extended Control API (Basic, Rev. 2.00):
+113 GET-Befehle für System, Zone, Tuner, Net/USB, CD und Clock mit Parametern, Typen,
+Wertebereichen und Fehlertexten. Jeder Befehl des Devices (`SendCommand`) läuft durch
+`YxcApi::Build`: Pflichtparameter, Enum-Werte, Bereiche und Muster werden geprüft, Booleans zu
+`true` / `false` umgewandelt. Zonen-Befehle sind als `{zone}/…` hinterlegt.
+
+Bewusst **nicht** im Katalog: POST-Befehle (das Gateway sendet nur GET), Netzwerk-Einstellungen
+(WLAN, IP, MAC-Filter, Netzwerkname, AirPlay-PIN). Aus der System-Gruppe ist nur der Neustart enthalten.
+
+Die Zonen-Variablen entstehen aus `system/getFeatures` (`zone[].func_list`, `range_step`,
+`input_list`, `sound_program_list`); es gibt nur Variablen für Funktionen, die das Gerät meldet.
 
 ### Events
 
-Die Geräte senden JSON mit `device_id` und den Abschnitten `main`, `netusb` und `dist`:
+Die Geräte senden JSON mit `device_id` und den Abschnitten `main`, `zone2`–`zone4`, `tuner`, `netusb` und `dist`:
 
 | Abschnitt | Auswirkung |
 |---|---|
-| `main` | Power, Volume, Mute, Input; bei Signalinfo-Änderung Status-Update |
+| `main`, `zone2`–`zone4` | Zonen-Variablen (Power, Volume, Mute, Input, Klang …); bei `status_updated` wird die Zone neu gelesen |
+| `tuner` | bei `play_info_updated` Tuner-Anzeige neu lesen |
 | `netusb` | Spielzeit, geänderte Wiedergabeinfo (Titel, Interpret, Album, Cover, State), Preset |
 | `dist` | Änderung der Gruppen-Informationen |
 
@@ -149,6 +167,9 @@ Das Device verarbeitet nur Events, deren `device_id` zu seiner Instanz passt.
 | `MUC_Volume_<DeviceID>` | Bereich aus `system/getFeatures` (`range_step`) |
 | `MUC_Input_<DeviceID>` | Eingänge aus `system/getFeatures` (Zone `main`, `input_list`) |
 | `MUC_Favorite_<DeviceID>` | Anzahl aus `system/getFeatures` (`netusb.preset.num`) |
+| `MUC_<Funktion>_<DeviceID>_<zone>` | Bereiche und Listen je Zone (Bass, Treble, Sound Program …) aus `system/getFeatures` |
+| `MUC_Sleep` | fest (0, 30, 60, 90, 120 Minuten) |
+| `MUC_TunerBand_<DeviceID>`, `MUC_TunerPreset_<DeviceID>` | aus `system/getFeatures` (`tuner`) |
 
 Die gerätespezifischen Profile entstehen beim Setup kurz nach dem Anlegen. Der
 Button **Reload Device Profiles** wiederholt das, falls das Gerät damals offline war.
@@ -160,7 +181,7 @@ MusicCast/
 ├── MusicCastGateway/        Gateway (module.json, module.php, form.json)
 ├── MusicCastConfigurator/   Konfigurator
 ├── MusicCastDevice/         Gerät
-├── libs/                    Composer-Abhängigkeiten (vom Gateway eingebunden)
+├── libs/                    YxcApi.php (API-Katalog) und Composer-Abhängigkeiten
 ├── docs/                    diese Dokumentation
 ├── library.json
 ├── README.md
