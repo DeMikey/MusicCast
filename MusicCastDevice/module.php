@@ -1165,12 +1165,21 @@ class MusicCastDevice extends IPSModule
 	{
 		$info = $this->GatewayRequest('dist/getDistributionInfo');
 		if ($info !== null && ($info['response_code'] ?? -1) === 0) {
+			// Laut Spec ist das Gerät nur ohne Gruppe, wenn group_id leer oder 000... ist.
+			// role "none" kann auch bei einer bestehenden Gruppe vorkommen.
+			$groupId = $info['group_id'] ?? '';
+			if (preg_match('/^0*$/', $groupId)) {
+				$groupId = '';
+			}
 			$role = $info['role'] ?? 'none';
+			if ($groupId !== '' && !empty($info['client_list'])) {
+				$role = 'server';
+			}
 			$this->WriteAttributeString('DistRole', $role);
-			$this->WriteAttributeString('DistGroupID', $role === 'none' ? '' : ($info['group_id'] ?? ''));
+			$this->WriteAttributeString('DistGroupID', $groupId);
 
 			if ($this->FindVariable('GroupName')) {
-				$this->SetValue('GroupName', $role === 'none' ? '' : ($info['group_name'] ?? ''));
+				$this->SetValue('GroupName', $groupId === '' ? '' : ($info['group_name'] ?? ''));
 			}
 		}
 
@@ -1185,7 +1194,7 @@ class MusicCastDevice extends IPSModule
 	{
 		$groupId = $this->RefreshDistributionState()['groupId'];
 		if ($groupId === '') {
-			$this->LogMessage('Gruppen-Suche: Device ist in keiner Gruppe (role none)', KL_MESSAGE);
+			$this->LogMessage('Gruppen-Suche: Device hat keine Gruppen-ID (group_id leer)', KL_MESSAGE);
 			return null;
 		}
 
