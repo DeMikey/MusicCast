@@ -73,7 +73,7 @@ Hat das Gerät einen Tuner, gibt es **Tuner Band** (AM/FM/DAB) und **Tuner Prese
 ## Koordinator und Slaves
 
 - Ein **Koordinator** kann alle Variablen steuern.
-- Ein **Slave** kann nur Power, Mute und Volume steuern.
+- Ein **Slave** steuert Power, Mute und Volume direkt. Wiedergabe (State, Previous, Next), Shuffle, Repeat, Favorite und Input werden an den Koordinator der Gruppe weitergeleitet. Der Koordinator wird über die `group_id` gefunden (Instanzen mit gleicher Gruppe und Rolle `server`). Ist kein Koordinator in Symcon vorhanden, gibt es einen Fehler.
 - Die Wiedergabe-Informationen (Titel, Interpret usw.) werden bei allen Geräten aktualisiert. Bei ausgeschaltetem Koordinator werden alle Variablen außer Power ausgeblendet.
 
 ## Öffentliche Funktionen

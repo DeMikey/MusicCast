@@ -10,7 +10,7 @@ Netzwerkanbindung gibt es jetzt ein zentrales Gateway.
 - **HTML-Kachel** für MusicCast Device (Symcon HTML-SDK): Cover, Titel, Lautstärke, Eingang, Favoriten, Power, Wiedergabe und Stumm/Shuffle/Repeat.
 - **MusicCast Gateway** (aus dem früheren Configurator hervorgegangen): Discovery per SSDP, HTTP-Requests für die Devices, Empfang der UDP-Events über einen automatisch angelegten und vorkonfigurierten UDP Socket.
 - **MusicCast Configurator** als echter Instanz-Konfigurator: zeigt die vom Gateway gefundenen Geräte und legt Device-Instanzen an.
-- **Steuerung im Device** über die Yamaha Extended Control API: Power, Mute, Volume, Wiedergabe, Previous/Next, Input, Favoriten, Shuffle, Repeat.
+- **Steuerung im Device** über die Yamaha Extended Control API: Power, Mute, Volume, Wiedergabe, Previous/Next, Input, Favoriten, Shuffle, Repeat. Slaves leiten Wiedergabe, Input, Favoriten, Shuffle und Repeat an den Gruppen-Koordinator weiter.
 - **API-Katalog** `libs/YxcApi.php` nach der Yamaha Extended Control API Spec (Basic, Rev. 2.00): 113 GET-Endpunkte mit Parameterprüfung und Fehlertexten.
 - **`MUC_SendRequest`** und Komfortfunktionen (Zonen, Klang, Tuner, Net/USB, Neustart) im Device.
 - **Zonen 2–4** und zusätzliche Zonen-Variablen: Sound Program, Sleep Timer, Bass, Treble, Balance, Subwoofer, Dialogue Level/Lift, Direct, Pure Direct, Enhancer, Clear Voice, Bass Extension, 3D Surround.

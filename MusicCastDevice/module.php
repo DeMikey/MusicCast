@@ -50,6 +50,8 @@ class MusicCastDevice extends IPSModule
 	// Diese Variablen der Main-Zone werden von der bestehenden Logik gepflegt
 	private const LEGACY_MAIN = ['Power', 'Volume', 'Mute', 'Input'];
 
+	private const DEVICE_MODULE_GUID = '{332C2875-7503-4054-95BE-250081AF03DF}';
+
 	private const TUNER_BANDS = ['am', 'fm', 'dab'];
 
 	// Alle Netzwerk-Zugriffe laufen über das MusicCast Gateway (Parent)
@@ -99,6 +101,8 @@ class MusicCastDevice extends IPSModule
 		$this->RegisterPropertyString('Name', '');
 		$this->RegisterPropertyString('GroupID', '');
 		$this->RegisterPropertyBoolean('Coordinator', false);
+		$this->RegisterAttributeString('DistGroupID', '');
+		$this->RegisterAttributeString('DistRole', 'none');
 	}
 
 	/**
@@ -620,9 +624,30 @@ class MusicCastDevice extends IPSModule
 			case 'Volume':
 				$this->SetVolume($value);
 				break;
+			case 'State':
+			case 'Previous':
+			case 'Next':
+			case 'Shuffle':
+			case 'Repeat':
+			case 'Favorite':
+			case 'Input':
+				$this->ForwardToGroupServer($ident, $value);
+				break;
 			default:
-				throw new Exception("Slave devices cannot control: $ident");
+				throw new Exception("Unknown action: $ident");
 		}
+	}
+
+	/**
+	 * Playback and source commands are sent to the group server, a client does not play on its own
+	 */
+	private function ForwardToGroupServer($ident, $value)
+	{
+		$serverId = $this->FindGroupServer();
+		if ($serverId === null) {
+			throw new Exception("No group server found for $ident");
+		}
+		IPS_RequestAction($serverId, $ident, $value);
 	}
 
 	/**
@@ -1137,17 +1162,48 @@ class MusicCastDevice extends IPSModule
 	 */
 	private function UpdateGroupName()
 	{
-		if (!$this->FindVariable('GroupName')) {
-			return;
-		}
-		
 		$info = $this->GatewayRequest('dist/getDistributionInfo');
 		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
 			return;
 		}
-		
-		$name = ($info['role'] ?? 'none') === 'none' ? '' : ($info['group_name'] ?? '');
-		$this->SetValue('GroupName', $name);
+
+		$role = $info['role'] ?? 'none';
+		$this->WriteAttributeString('DistRole', $role);
+		$this->WriteAttributeString('DistGroupID', $role === 'none' ? '' : ($info['group_id'] ?? ''));
+
+		if ($this->FindVariable('GroupName')) {
+			$this->SetValue('GroupName', $role === 'none' ? '' : ($info['group_name'] ?? ''));
+		}
+	}
+
+	/**
+	 * Find the server (coordinator) of this device's group among the MusicCast Device instances
+	 */
+	private function FindGroupServer(): ?int
+	{
+		$groupId = $this->ReadAttributeString('DistGroupID');
+		if ($groupId === '') {
+			return null;
+		}
+
+		foreach (IPS_GetInstanceListByModuleID(self::DEVICE_MODULE_GUID) as $instanceId) {
+			if ($instanceId === $this->InstanceID) {
+				continue;
+			}
+			$state = MUC_GetDistributionState($instanceId);
+			if ($state['groupId'] === $groupId && $state['role'] === 'server') {
+				return $instanceId;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Return the distribution (group) state stored by UpdateGroupName
+	 */
+	public function GetDistributionState(): array
+	{
+		return ['groupId' => $this->ReadAttributeString('DistGroupID'), 'role' => $this->ReadAttributeString('DistRole')];
 	}
 
 	/**
