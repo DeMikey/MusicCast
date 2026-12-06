@@ -639,13 +639,15 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Playback and source commands are sent to the group server, a client does not play on its own
+	 * Playback and source commands go to the group server. Without a group server (device is not linked),
+	 * the command is executed on this device.
 	 */
 	private function ForwardToGroupServer($ident, $value)
 	{
 		$serverId = $this->FindGroupServer();
 		if ($serverId === null) {
-			throw new Exception("No group server found for $ident");
+			$this->HandleCoordinatorAction($ident, $value);
+			return;
 		}
 		IPS_RequestAction($serverId, $ident, $value);
 	}
@@ -1164,7 +1166,9 @@ class MusicCastDevice extends IPSModule
 	public function RefreshDistributionState(): array
 	{
 		$info = $this->GatewayRequest('dist/getDistributionInfo');
-		if ($info !== null && ($info['response_code'] ?? -1) === 0) {
+		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
+			$this->LogMessage('dist/getDistributionInfo fehlgeschlagen: ' . json_encode($info), KL_WARNING);
+		} else {
 			// Laut Spec ist das Gerät nur ohne Gruppe, wenn group_id leer oder 000... ist.
 			// role "none" kann auch bei einer bestehenden Gruppe vorkommen.
 			$groupId = $info['group_id'] ?? '';
