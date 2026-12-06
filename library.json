@@ -3,7 +3,7 @@
 	"author": "Michael Scheurer",
 	"name": "Yamaha MusicCast Modul",
 	"url": "https://github.com/DeMikey/MusicCast",
-	"version": "2.0",
-	"build": 1,
+	"version": "2.0.1",
+	"build": 15,
 	"date": 1796555021
 }

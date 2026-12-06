@@ -11,7 +11,6 @@
 		background: var(--card-color, #fff);
 	}
 	.card { padding: 8px 8px 8px 12px; box-sizing: border-box; }
-	.header { display: flex; align-items: center; justify-content: flex-end; min-height: 32px; margin-bottom: 4px; padding-right: 36px; }
 	button {
 		border: 1px solid #ccc;
 		background: transparent;
@@ -22,7 +21,7 @@
 		font-size: 1em;
 	}
 	button.on { background: var(--accent-color, #1976d2); color: var(--on-accent-color, #fff); border-color: transparent; }
-	.media { display: flex; gap: 10px; align-items: center; }
+	.media { display: flex; gap: 10px; align-items: center; padding-right: 36px; }
 	#cover { width: 80px; height: 80px; flex: 0 0 80px; }
 	#cover img { width: 80px; height: 80px; object-fit: cover; border-radius: 6px; }
 	.nocover {
@@ -32,22 +31,26 @@
 	.info { min-width: 0; flex: 1; }
 	#title { font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	#artist, #album { opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.controls { display: flex; gap: 8px; justify-content: center; margin: 6px 0; }
-	.controls button { font-size: 1.1em; min-width: 48px; }
-	.row { display: flex; gap: 6px; align-items: center; margin: 3px 0; }
+	.controls { display: flex; gap: 6px; justify-content: center; align-items: center; margin: 8px 0; }
+	.controls button { font-size: 1.2em; min-width: 44px; min-height: 40px; }
+	#power { background: #c62828; color: #fff; border-color: transparent; }
+	#power.on { background: #2e7d32; }
+	.row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 	.row label { width: 76px; flex: 0 0 76px; }
 	.row select, .row input[type=range] { flex: 1; min-width: 0; }
-	.toggles { display: flex; gap: 6px; justify-content: center; margin-top: 4px; flex-wrap: wrap; }
-	.toggles button { font-size: .9em; }
-	body.off .controls, body.off .row, body.off .toggles, body.off .media { opacity: .4; pointer-events: none; }
+	.row select { min-height: 40px; font-size: 1em; padding: 6px; }
+	.row input[type=range] { height: 32px; }
+	.extended { display: none; margin-top: 8px; font-size: .9em; }
+	.extended div { display: flex; gap: 6px; padding: 2px 0; }
+	.extended span:first-child { width: 76px; flex: 0 0 76px; opacity: .75; }
+	.extended span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	@media (min-height: 280px) { .extended { display: block; } }
+	body.off .controls, body.off .row, body.off .extended, body.off .media { opacity: .4; pointer-events: none; }
 	body.off #power { pointer-events: auto; opacity: 1; }
 </style>
 </head>
 <body>
 <div class="card">
-	<div class="header">
-		<button id="power" title="Power">⏻</button>
-	</div>
 	<div class="media">
 		<div id="cover"></div>
 		<div class="info">
@@ -57,9 +60,13 @@
 		</div>
 	</div>
 	<div class="controls">
+		<button id="mute" title="Stumm">🔇</button>
+		<button id="shuffle" title="Zufall">🔀</button>
 		<button id="previous" title="Zurück">⏮</button>
 		<button id="playpause" title="Play / Pause">▶</button>
 		<button id="next" title="Weiter">⏭</button>
+		<button id="repeat" title="Wiederholen">🔁</button>
+		<button id="power" title="Power">⏻</button>
 	</div>
 	<div class="row">
 		<label for="volume">Lautstärke</label>
@@ -74,11 +81,11 @@
 		<label for="favorite">Favorit</label>
 		<select id="favorite"></select>
 	</div>
-	<div class="toggles">
-		<button id="mute" title="Stumm">🔇 Stumm</button>
-		<button id="shuffle" title="Zufall">🔀 Shuffle</button>
-		<button id="repeat" title="Wiederholen">🔁 Repeat</button>
+	<div class="row" id="playlistRow">
+		<label for="playlist">Playlist</label>
+		<select id="playlist"></select>
 	</div>
+	<div id="extended" class="extended"></div>
 </div>
 <script>
 	const initialState = __INITIAL_STATE__;
@@ -127,6 +134,20 @@
 
 		fillSelect($('input'), s.inputs, s.input);
 		fillSelect($('favorite'), s.favorites, s.favorite);
+		$('playlistRow').style.display = s.playlists.length ? '' : 'none';
+		fillSelect($('playlist'), s.playlists, s.playlist);
+
+		const extended = $('extended');
+		extended.innerHTML = '';
+		(s.extended || []).forEach(item => {
+			const row = document.createElement('div');
+			const label = document.createElement('span');
+			const value = document.createElement('span');
+			label.textContent = item.label;
+			value.textContent = item.value;
+			row.append(label, value);
+			extended.appendChild(row);
+		});
 	}
 
 	$('power').addEventListener('click', () => requestAction('Power', !current.power));
@@ -149,6 +170,7 @@
 
 	$('input').addEventListener('change', e => requestAction('Input', Number(e.target.value)));
 	$('favorite').addEventListener('change', e => requestAction('Favorite', Number(e.target.value)));
+	$('playlist').addEventListener('change', e => requestAction('Playlist', Number(e.target.value)));
 
 	function handleMessage(data) {
 		render(typeof data === 'string' ? JSON.parse(data) : data);

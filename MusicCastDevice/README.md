@@ -41,6 +41,7 @@ Die Anmeldung für Events wird alle 9 Minuten erneuert.
 | Shuffle / Repeat | Boolean | ja | Umschalten |
 | Input | Integer | ja | Eingang, Liste vom Gerät (Name = Input-ID, z. B. `net_radio`) |
 | Favorite | Integer | ja | Auswahlbox mit den Presets des Geräts, 0-basiert (Index 0 = Preset 1) |
+| Playlist | Integer | ja | Auswahlbox mit den MusicCast-Playlists (5 Bänke, 0-basiert). Nur vorhanden, wenn das Gerät `mc_playlist` meldet. Start spielt die Bank ab |
 | Title, Artist, Album | String | nein | aktuelle Wiedergabe |
 | Cover | String (HTML) | nein | Albumcover, vom Gerät geladen |
 | Play Time | String | nein | Spielzeit |
@@ -73,7 +74,7 @@ Hat das Gerät einen Tuner, gibt es **Tuner Band** (AM/FM/DAB) und **Tuner Prese
 ## Koordinator und Slaves
 
 - Ein **Koordinator** kann alle Variablen steuern.
-- Ein **Slave** steuert Power, Mute und Volume direkt. Wiedergabe (State, Previous, Next), Shuffle, Repeat, Favorite und Input werden an den Koordinator der Gruppe weitergeleitet. Der Koordinator wird über die `group_id` gefunden (Instanzen mit gleicher Gruppe und Rolle `server`). Ist kein Koordinator in Symcon vorhanden, gibt es einen Fehler.
+- Ein **Slave** steuert Power, Mute und Volume direkt. Wiedergabe (State, Previous, Next), Shuffle, Repeat, Favorite und Input werden an den Koordinator der Gruppe weitergeleitet. Der Koordinator wird über die `group_id` gefunden (Instanzen mit gleicher Gruppe und Rolle `server`). Ist kein Koordinator in Symcon vorhanden oder das Gerät in keiner Gruppe, wird der Befehl direkt am Gerät ausgeführt.
 - Die Wiedergabe-Informationen (Titel, Interpret usw.) werden bei allen Geräten aktualisiert. Bei ausgeschaltetem Koordinator werden alle Variablen außer Power ausgeblendet.
 
 ## Öffentliche Funktionen
@@ -132,7 +133,7 @@ Komfortfunktionen (alle liefern `true` bei Erfolg, `false` bei Fehler):
 
 ## Visualisierung
 
-Das Device stellt eine HTML-Kachel bereit (Symcon ab 7.1, HTML-SDK). Sie zeigt Power, Cover, Titel, Künstler und Album, Lautstärke, Eingang, Favoriten sowie Stumm, Shuffle und Repeat. Die Bedienelemente rufen `RequestAction` auf, der Zustand wird nach jedem Geräte-Event und jeder Aktion neu an die Kachel gesendet. Die Dateien liegen in `module.html` und `module.php` (`GetVisualizationTile`).
+Das Device stellt eine HTML-Kachel bereit (Symcon ab 7.1, HTML-SDK). Sie zeigt Power, Cover, Titel, Künstler und Album, Lautstärke, Eingang, Favoriten und (falls vorhanden) Playlists. Bedienbar sind Power, Zurück, Play/Pause, Weiter, Stumm, Shuffle, Repeat, Lautstärke, Eingang, Favorit und Playlist. Ist die Kachel hoch genug (ab 280 px), erscheinen zusätzlich Gruppe, Klang, Sleep, Bass und Höhen. Die Bedienelemente rufen `RequestAction` auf, der Zustand wird nach jedem Geräte-Event und jeder Aktion neu an die Kachel gesendet. Die Dateien liegen in `module.html` und `module.php` (`GetVisualizationTile`).
 
 ## Status
 

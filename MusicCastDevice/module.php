@@ -99,7 +99,6 @@ class MusicCastDevice extends IPSModule
 		$this->RegisterPropertyString('DeviceID', '');
 		$this->RegisterPropertyString('Host', '');
 		$this->RegisterPropertyString('Name', '');
-		$this->RegisterPropertyString('GroupID', '');
 		$this->RegisterPropertyBoolean('Coordinator', false);
 		$this->RegisterAttributeString('DistGroupID', '');
 		$this->RegisterAttributeString('DistRole', 'none');
@@ -169,6 +168,7 @@ class MusicCastDevice extends IPSModule
 		$this->RegisterVariable('Repeat', 'Repeat', 'boolean', '~Switch', 45, true);
 		$this->RegisterVariable('Input', 'Input', 'integer', '', 50, true);
 		$this->RegisterVariable('Favorite', 'Favorite', 'integer', '', 51, true);
+		$this->RegisterVariable('Playlist', 'Playlist', 'integer', '', 52, true);
 		
 		// Info Display
 		$this->RegisterVariable('GroupName', 'Group Name', 'string', '', 10, false);
@@ -542,8 +542,41 @@ class MusicCastDevice extends IPSModule
 			'input' => (int)$this->GetValue('Input'),
 			'inputs' => $this->ProfileAssociations('Input'),
 			'favorite' => (int)$this->GetValue('Favorite'),
-			'favorites' => $this->ProfileAssociations('Favorite')
+			'favorites' => $this->ProfileAssociations('Favorite'),
+			'playlist' => (int)$this->GetValue('Playlist'),
+			'playlists' => $this->ProfileAssociations('Playlist'),
+			'extended' => $this->BuildExtendedRows()
 		];
+	}
+
+	/**
+	 * Rows with additional values, shown only when the tile is large. Optional variables are skipped when missing.
+	 */
+	private function BuildExtendedRows(): array
+	{
+		$rows = [['label' => 'Gruppe', 'value' => (string)$this->GetValue('GroupName') ?: '–']];
+
+		if ($this->FindVariable('SoundProgram')) {
+			$program = (string)$this->GetValue('SoundProgram');
+			foreach ($this->ProfileAssociations('SoundProgram') as $association) {
+				if ((string)$association['value'] === $program) {
+					$program = (string)$association['label'];
+					break;
+				}
+			}
+			$rows[] = ['label' => 'Klang', 'value' => $program];
+		}
+		if ($this->FindVariable('Sleep')) {
+			$sleep = (int)$this->GetValue('Sleep');
+			$rows[] = ['label' => 'Sleep', 'value' => $sleep > 0 ? $sleep . ' min' : 'aus'];
+		}
+		if ($this->FindVariable('Bass')) {
+			$rows[] = ['label' => 'Bass', 'value' => (string)$this->GetValue('Bass')];
+		}
+		if ($this->FindVariable('Treble')) {
+			$rows[] = ['label' => 'Höhen', 'value' => (string)$this->GetValue('Treble')];
+		}
+		return $rows;
 	}
 
 	/**
@@ -604,6 +637,9 @@ class MusicCastDevice extends IPSModule
 			case 'Favorite':
 				$this->PlayFavorite($value);
 				break;
+			case 'Playlist':
+				$this->PlayPlaylist($value);
+				break;
 			default:
 				throw new Exception("Unknown action: $ident");
 		}
@@ -630,6 +666,7 @@ class MusicCastDevice extends IPSModule
 			case 'Shuffle':
 			case 'Repeat':
 			case 'Favorite':
+			case 'Playlist':
 			case 'Input':
 				$this->ForwardToGroupServer($ident, $value);
 				break;
@@ -795,6 +832,16 @@ class MusicCastDevice extends IPSModule
 		$this->SendCommand('netusb/recallPreset', ['zone' => 'main', 'num' => $favoriteIndex + 1]);
 		$this->LogMessage("Playing favorite: " . ($favoriteIndex + 1), KL_MESSAGE);
 		$this->SetValue('Favorite', $favoriteIndex);
+	}
+
+	/**
+	 * Play a MusicCast playlist (variable is 0-based, bank 1 is the first playlist name)
+	 */
+	private function PlayPlaylist($playlistIndex)
+	{
+		$this->SendCommand('netusb/manageMcPlaylist', ['bank' => $playlistIndex + 1, 'type' => 'play', 'index' => 0, 'zone' => 'main']);
+		$this->LogMessage("Playing playlist: " . ($playlistIndex + 1), KL_MESSAGE);
+		$this->SetValue('Playlist', $playlistIndex);
 	}
 
 	/**
@@ -1267,6 +1314,7 @@ class MusicCastDevice extends IPSModule
 			}
 			
 			$this->UpdatePresetList();
+			$this->UpdatePlaylistList();
 			$this->updateSpeakerIP();
 			$this->signalInfoUpdated();
 			$this->updateCoordinatorStatus();
@@ -1692,6 +1740,30 @@ class MusicCastDevice extends IPSModule
 			return;
 		}
 		$this->CreateFavoriteProfile($response['preset_info']);
+	}
+
+	/**
+	 * Read the MusicCast playlist names and update the playlist selection profile (index 0 = bank 1)
+	 */
+	private function UpdatePlaylistList()
+	{
+		$features = $this->GetCachedFeatures();
+		if (!in_array('mc_playlist', $features['netusb']['func_list'] ?? [], true)) {
+			return;
+		}
+		$response = $this->GatewayRequest('netusb/getMcPlaylistName');
+		if ($response === null || empty($response['name_list'])) {
+			$this->LogWarning("Could not read playlist names, playlist selection is not updated");
+			return;
+		}
+		$associations = [];
+		foreach (array_values($response['name_list']) as $index => $name) {
+			$text = trim((string)$name);
+			$associations[] = [$index, $text !== '' ? $text : 'Playlist ' . ($index + 1)];
+		}
+		$profileName = "MUC_Playlist_" . $this->ReadPropertyString('DeviceID');
+		$this->EnsureProfile($profileName, 1, $associations);
+		IPS_SetVariableCustomProfile($this->GetIDForIdent('Playlist'), $profileName);
 	}
 
 	/**

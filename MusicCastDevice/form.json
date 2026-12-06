@@ -20,11 +20,6 @@
             "required": true
         },
         {
-            "type": "ValidationTextBox",
-            "name": "GroupID",
-            "caption": "Group ID"
-        },
-        {
             "type": "CheckBox",
             "name": "Coordinator",
             "caption": "Is Coordinator"

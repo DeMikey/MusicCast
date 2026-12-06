@@ -323,6 +323,13 @@ class YxcApi
 			'netusb/storePreset' => ['num' => $preset],
 			'netusb/clearPreset' => ['num' => $preset],
 			'netusb/movePreset' => ['from' => $preset, 'to' => $preset],
+			'netusb/getMcPlaylistName' => [],
+			'netusb/manageMcPlaylist' => [
+				'bank' => self::Param('int', true, null, 1, 5),
+				'type' => self::Param('string', true, ['play']),
+				'index' => self::Param('int', true, null, 0, 199),
+				'zone' => self::Param('string', true, $zones),
+			],
 			'netusb/getSettings' => [],
 			'netusb/setQuality' => [
 				'input' => self::Param('string', true, ['qobuz']),

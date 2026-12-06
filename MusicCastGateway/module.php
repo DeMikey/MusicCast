@@ -231,7 +231,7 @@ class MusicCastGateway extends IPSModule
 			$networkInterface = $this->ReadPropertyInteger('NetworkInterface');
 			
 			$this->LogMessage("=== DISCOVERY START ===", KL_MESSAGE);
-			$this->LogMessage("Port: $discoveryPort, Timeout: ${discoveryTimeout}s, Interface: $networkInterface", KL_MESSAGE);
+			$this->LogMessage("Port: $discoveryPort, Timeout: {$discoveryTimeout}s, Interface: $networkInterface", KL_MESSAGE);
 			
 			// Erstelle UDP Socket für Multicast
 			$socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
@@ -282,7 +282,7 @@ class MusicCastGateway extends IPSModule
 			$startTime = time();
 			$receivedCount = 0;
 			
-			$this->LogMessage("Warte auf Antworten für ${discoveryTimeout}s...", KL_MESSAGE);
+			$this->LogMessage("Warte auf Antworten für {$discoveryTimeout}s...", KL_MESSAGE);
 			
 			while ((time() - $startTime) < $discoveryTimeout) {
 				$buffer = '';
