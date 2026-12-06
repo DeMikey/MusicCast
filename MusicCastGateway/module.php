@@ -60,12 +60,6 @@ class MusicCastGateway extends IPSModule
 		$this->RegisterTimer('DiscoverDevices', 0, 'MUGW_DiscoverDevices($_IPS[\'TARGET\']);');
 	}
 
-	public function Destroy()
-	{
-		parent::Destroy();
-		$this->SetTimerInterval('DiscoverDevices', 0);
-	}
-
 	public function ApplyChanges()
 	{
 		parent::ApplyChanges();
