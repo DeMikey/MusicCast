@@ -1151,37 +1151,39 @@ class MusicCastDevice extends IPSModule
 	{
 		try {
 			$this->LogMessage("Signal info updated", KL_MESSAGE);
-			$this->UpdateGroupName();
+			$this->RefreshDistributionState();
 		} catch (Exception $e) {
 			$this->LogWarning("signalInfoUpdated failed: " . $e->getMessage());
 		}
 	}
 
 	/**
-	 * Read the group name from /dist/getDistributionInfo (empty when not in a group)
+	 * Read the group state from /dist/getDistributionInfo and store it in the attributes
+	 * (group name is empty when not in a group)
 	 */
-	private function UpdateGroupName()
+	public function RefreshDistributionState(): array
 	{
 		$info = $this->GatewayRequest('dist/getDistributionInfo');
-		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
-			return;
+		if ($info !== null && ($info['response_code'] ?? -1) === 0) {
+			$role = $info['role'] ?? 'none';
+			$this->WriteAttributeString('DistRole', $role);
+			$this->WriteAttributeString('DistGroupID', $role === 'none' ? '' : ($info['group_id'] ?? ''));
+
+			if ($this->FindVariable('GroupName')) {
+				$this->SetValue('GroupName', $role === 'none' ? '' : ($info['group_name'] ?? ''));
+			}
 		}
 
-		$role = $info['role'] ?? 'none';
-		$this->WriteAttributeString('DistRole', $role);
-		$this->WriteAttributeString('DistGroupID', $role === 'none' ? '' : ($info['group_id'] ?? ''));
-
-		if ($this->FindVariable('GroupName')) {
-			$this->SetValue('GroupName', $role === 'none' ? '' : ($info['group_name'] ?? ''));
-		}
+		return ['groupId' => $this->ReadAttributeString('DistGroupID'), 'role' => $this->ReadAttributeString('DistRole')];
 	}
 
 	/**
-	 * Find the server (coordinator) of this device's group among the MusicCast Device instances
+	 * Find the server (coordinator) of this device's group among the MusicCast Device instances.
+	 * The state is queried live, because a client does not know the server and the stored attributes may be stale.
 	 */
 	private function FindGroupServer(): ?int
 	{
-		$groupId = $this->ReadAttributeString('DistGroupID');
+		$groupId = $this->RefreshDistributionState()['groupId'];
 		if ($groupId === '') {
 			return null;
 		}
@@ -1190,20 +1192,12 @@ class MusicCastDevice extends IPSModule
 			if ($instanceId === $this->InstanceID) {
 				continue;
 			}
-			$state = MUC_GetDistributionState($instanceId);
+			$state = MUC_RefreshDistributionState($instanceId);
 			if ($state['groupId'] === $groupId && $state['role'] === 'server') {
 				return $instanceId;
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Return the distribution (group) state stored by UpdateGroupName
-	 */
-	public function GetDistributionState(): array
-	{
-		return ['groupId' => $this->ReadAttributeString('DistGroupID'), 'role' => $this->ReadAttributeString('DistRole')];
 	}
 
 	/**
@@ -1216,7 +1210,7 @@ class MusicCastDevice extends IPSModule
 			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"), KL_MESSAGE);
 			
 			$this->SetChildVariablesHidden(!$isCoordinator);
-			$this->UpdateGroupName();
+			$this->RefreshDistributionState();
 		} catch (Exception $e) {
 			$this->LogError("updateCoordinatorStatus failed: " . $e->getMessage());
 		}
