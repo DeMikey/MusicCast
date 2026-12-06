@@ -22,7 +22,8 @@ Ports und Netzwerk-Interface werden im Gateway eingestellt.
 
 Kurz nach dem Anlegen führt das Device ein Setup aus:
 
-1. Liest `system/getFeatures` und erzeugt daraus die Profile für Volume, Input und Favoriten.
+1. Liest `system/getFeatures` und erzeugt daraus die Profile für Volume und Input.
+2. Liest `netusb/getPresetInfo` und erzeugt daraus die Auswahlliste für Favorite (Name des Presets, sonst „Favorite N“). Die Liste wird bei `preset_info_updated` neu geladen.
 2. Prüft die Erreichbarkeit über das Gateway (`system/getDeviceInfo`) und gleicht die Device ID ab. Das meldet das Gateway auch für die UDP-Events an.
 3. Liest den aktuellen Zustand (`main/getStatus`, `netusb/getPlayInfo`).
 
@@ -39,7 +40,7 @@ Die Anmeldung für Events wird alle 9 Minuten erneuert.
 | Previous / Next | Integer | ja | Titel zurück / vor |
 | Shuffle / Repeat | Boolean | ja | Umschalten |
 | Input | Integer | ja | Eingang, Liste vom Gerät (Name = Input-ID, z. B. `net_radio`) |
-| Favorite | Integer | ja | Preset, 0-basiert (Favorite 1 = Preset 1 auf dem Gerät) |
+| Favorite | Integer | ja | Auswahlbox mit den Presets des Geräts, 0-basiert (Index 0 = Preset 1) |
 | Title, Artist, Album | String | nein | aktuelle Wiedergabe |
 | Cover | String (HTML) | nein | Albumcover, vom Gerät geladen |
 | Play Time | String | nein | Spielzeit |
@@ -73,7 +74,7 @@ Hat das Gerät einen Tuner, gibt es **Tuner Band** (AM/FM/DAB) und **Tuner Prese
 
 - Ein **Koordinator** kann alle Variablen steuern.
 - Ein **Slave** kann nur Power, Mute und Volume steuern.
-- Nur beim Koordinator werden die Wiedergabe-Informationen (Titel, Interpret usw.) aktualisiert. Bei ausgeschaltetem Koordinator werden alle Variablen außer Power ausgeblendet.
+- Die Wiedergabe-Informationen (Titel, Interpret usw.) werden bei allen Geräten aktualisiert. Bei ausgeschaltetem Koordinator werden alle Variablen außer Power ausgeblendet.
 
 ## Öffentliche Funktionen
 

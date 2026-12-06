@@ -405,6 +405,10 @@ class MusicCastDevice extends IPSModule
 			$this->playInfoUpdated();
 		}
 
+		if (!empty($netUSBData->preset_info_updated)) {
+			$this->UpdatePresetList();
+		}
+
 		if (property_exists($netUSBData, 'preset_control')) {
 			$this->ProcessPresetControl($netUSBData->preset_control);
 		}
@@ -1008,14 +1012,10 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Update track/playback info (Coordinator only)
+	 * Update track/playback info (state, track, shuffle, repeat, cover)
 	 */
 	public function playInfoUpdated()
 	{
-		if (!$this->ReadPropertyBoolean('Coordinator')) {
-			return;
-		}
-
 		try {
 			$info = $this->GatewayRequest('netusb/getPlayInfo');
 			if ($info === null || ($info['response_code'] ?? -1) !== 0) {
@@ -1054,33 +1054,28 @@ class MusicCastDevice extends IPSModule
 	{
 		try {
 			$this->LogMessage("Signal info updated", KL_MESSAGE);
-			
-			if ($this->ReadPropertyBoolean('Coordinator')) {
-				$this->UpdateCoordinatorInfo();
-			} else {
-				$this->UpdateSlaveInfo();
-			}
+			$this->UpdateGroupName();
 		} catch (Exception $e) {
 			$this->LogWarning("signalInfoUpdated failed: " . $e->getMessage());
 		}
 	}
 
 	/**
-	 * Update coordinator-specific info
+	 * Read the group name from /dist/getDistributionInfo (empty when not in a group)
 	 */
-	private function UpdateCoordinatorInfo()
+	private function UpdateGroupName()
 	{
-		$this->LogMessage("Updating coordinator info", KL_MESSAGE);
-		// Update state, group name, etc
-	}
-
-	/**
-	 * Update slave-specific info
-	 */
-	private function UpdateSlaveInfo()
-	{
-		$this->LogMessage("Updating slave info", KL_MESSAGE);
-		// Update group name only
+		if (!$this->FindVariable('GroupName')) {
+			return;
+		}
+		
+		$info = $this->GatewayRequest('dist/getDistributionInfo');
+		if ($info === null || ($info['response_code'] ?? -1) !== 0) {
+			return;
+		}
+		
+		$name = ($info['role'] ?? 'none') === 'none' ? '' : ($info['group_name'] ?? '');
+		$this->SetValue('GroupName', $name);
 	}
 
 	/**
@@ -1093,6 +1088,7 @@ class MusicCastDevice extends IPSModule
 			$this->LogMessage("Coordinator status: " . ($isCoordinator ? "true" : "false"), KL_MESSAGE);
 			
 			$this->SetChildVariablesHidden(!$isCoordinator);
+			$this->UpdateGroupName();
 		} catch (Exception $e) {
 			$this->LogError("updateCoordinatorStatus failed: " . $e->getMessage());
 		}
@@ -1128,11 +1124,11 @@ class MusicCastDevice extends IPSModule
 				$this->SetBuffer('Features', json_encode($features));
 				$this->CreateVolumeProfile($features);
 				$this->CreateInputProfile($features);
-				$this->CreateFavoriteProfile($features);
 				$this->RegisterZoneVariables($features);
 				$this->RegisterTunerVariables($features);
 			}
 			
+			$this->UpdatePresetList();
 			$this->updateSpeakerIP();
 			$this->signalInfoUpdated();
 			$this->updateCoordinatorStatus();
@@ -1547,25 +1543,37 @@ class MusicCastDevice extends IPSModule
 	}
 
 	/**
-	 * Create dynamic favorite variable profile (number of presets comes from the device)
+	 * Read the preset list from the device and update the favorite selection profile
 	 */
-	private function CreateFavoriteProfile(array $features)
+	private function UpdatePresetList()
+	{
+		$response = $this->GatewayRequest('netusb/getPresetInfo');
+		if ($response === null || !isset($response['preset_info'])) {
+			$this->LogWarning("Could not read preset list, favorite selection is not updated");
+			return;
+		}
+		$this->CreateFavoriteProfile($response['preset_info']);
+	}
+
+	/**
+	 * Create the favorite selection profile from the device preset list (index 0 = preset 1)
+	 */
+	private function CreateFavoriteProfile(array $presets)
 	{
 		try {
-			$presetCount = (int)($features['netusb']['preset']['num'] ?? 0);
-			if ($presetCount < 1) {
+			$associations = [];
+			foreach (array_values($presets) as $index => $preset) {
+				$text = trim((string)($preset['text'] ?? ''));
+				$associations[] = [$index, $text !== '' ? $text : 'Favorite ' . ($index + 1)];
+			}
+			if (count($associations) === 0) {
 				return;
 			}
 			
 			$profileName = "MUC_Favorite_" . $this->ReadPropertyString('DeviceID');
-			
-			$associations = [];
-			for ($index = 0; $index < $presetCount; $index++) {
-				$associations[] = [$index, 'Favorite ' . ($index + 1)];
-			}
 			$this->EnsureProfile($profileName, 1, $associations);
 			IPS_SetVariableCustomProfile($this->GetIDForIdent('Favorite'), $profileName);
-			$this->LogMessage("Favorite profile updated: $profileName ($presetCount presets)", KL_MESSAGE);
+			$this->LogMessage("Favorite profile updated: $profileName (" . count($associations) . " presets)", KL_MESSAGE);
 		} catch (Exception $e) {
 			$this->LogWarning("CreateFavoriteProfile failed: " . $e->getMessage());
 		}
